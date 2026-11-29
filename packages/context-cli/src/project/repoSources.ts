@@ -72,6 +72,8 @@ export interface AddRepoSourceResult {
   registryPath: string;
   source: RepoSourceRecord;
   status: RepoSourceStatus;
+  /** A remote source mode could not confirm the registered commit. */
+  warning?: string;
   next?: string;
 }
 
@@ -383,6 +385,29 @@ function validPinnedRef(ref: string, diagnostics: string[]): boolean {
   return true;
 }
 
+/** A typo SHA must not become a registration. A commit the checkout lacks is fetched
+ * from origin once, as `update --pending` would; with a remote source mode, Sourcegraph
+ * checks it after registration instead, because the checkout is not read. */
+async function assertCommitInCheckout(input: { gitRoot: string; ref: string; sourceName: string }): Promise<void> {
+  const { sourceMode } = await import("./remoteSourceAccess.js");
+  if (sourceMode() !== "local") return;
+  const present = () => execFileAsync("git", ["-C", input.gitRoot, "cat-file", "-e", `${input.ref}^{commit}`],
+    { env: { ...process.env, GIT_NO_LAZY_FETCH: "1" } }).then(() => true, () => false);
+  if (await present()) return;
+  const { redactRemoteCredentials, runGitWithProgress } = await import("../lib/gitProgress.js");
+  const fetched = await runGitWithProgress(["-C", input.gitRoot, "fetch", "--depth=1", "origin", input.ref],
+    { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, label: `git fetch of commit ${input.ref.slice(0, 12)}` })
+    .then(() => undefined, (error: unknown) => error instanceof Error ? error.message : String(error));
+  if (fetched === undefined && await present()) return;
+  throw new ContextError(ExitCode.UserError, `repo source ref ${input.ref} is not a commit of the local checkout or its origin`, {
+    category: ErrorCategory.UserInputInvalid,
+    sourceName: input.sourceName,
+    ref: input.ref,
+    ...(fetched ? { fetch: redactRemoteCredentials(fetched).slice(0, 400) } : {}),
+    next: "Check the commit SHA. If it is correct and origin is unreachable from here, fetch it into the checkout first, then rerun this command.",
+  });
+}
+
 async function normalizeAddInput(input: AddRepoSourceInput, existing: RepoSourceRecord | undefined): Promise<RepoSourceRecord> {
   const sourceName = `${input.namespace}/${input.module}`;
   const explicitRemote = nonEmpty(input.remote);
@@ -471,6 +496,7 @@ async function normalizeAddInput(input: AddRepoSourceInput, existing: RepoSource
     ref: rawRef,
     ...(local !== undefined ? { local } : {}),
   });
+  if (gitRootAbs !== null) await assertCommitInCheckout({ gitRoot: gitRootAbs, ref, sourceName });
 
   return {
     name: sourceName,
@@ -686,7 +712,8 @@ export async function addRepoSourceUnlocked(input: AddRepoSourceInput): Promise<
   if (index === -1) registry.repos.push(source);
   else registry.repos[index] = source;
   await writeRepoRegistry(input.projectRoot, registry);
-  const status = await ensureRepoSource({ projectRoot: input.projectRoot, source });
+  const checked = await withRemoteSourceCheck(input.projectRoot, await ensureRepoSource({ projectRoot: input.projectRoot, source }));
+  const status = checked.status;
   const { pendingSourceUpdateScopes } = await import("./pendingSourceUpdates.js");
   const pending = existing && existing.git.ref !== next.git.ref && (await pendingSourceUpdateScopes(input.projectRoot))
     .some((scope) => scope.source_ref === `repo:${source.name}`);
@@ -694,8 +721,24 @@ export async function addRepoSourceUnlocked(input: AddRepoSourceInput): Promise<
     registryPath: DEFAULT_REPO_SOURCES_REGISTRY_PATH,
     source,
     status,
+    ...(checked.warning ? { warning: checked.warning } : {}),
     ...(pending ? { next: "Approved knowledge was processed at the previous commit. Run context update --pending --format json to process this commit." } : {}),
   };
+}
+
+/** With a remote source mode, Sourcegraph checks the registered commit and status
+ * describes Sourcegraph access instead of the checkout. Sourcegraph answers the same
+ * for a commit it has not observed yet and for one that does not exist, so this warns. */
+async function withRemoteSourceCheck(projectRoot: string, status: RepoSourceStatus): Promise<{ status: RepoSourceStatus; warning?: string }> {
+  const { sourceMode } = await import("./remoteSourceAccess.js");
+  if (sourceMode() === "local") return { status };
+  const { withSourceAccess } = await import("./statusReaders.js");
+  const [checked] = await withSourceAccess(projectRoot, [status]);
+  if (!checked || checked.access === "remote" || !checked.access_reason) return { status: checked ?? status };
+  return { status: checked, warning: checked.access_reason_code === "revision-unavailable"
+    ? `Sourcegraph cannot read commit ${status.ref}: it has not been observed or prepared yet, or it does not exist (Sourcegraph answers both the same way). `
+      + "Check the SHA; if it is correct, context update --pending prepares it when the site allows."
+    : checked.access_reason };
 }
 
 export async function addRepoSource(input: AddRepoSourceInput): Promise<AddRepoSourceResult> {

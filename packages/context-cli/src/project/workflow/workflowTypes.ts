@@ -95,6 +95,8 @@ export interface ContextWorkflowObservation {
   translationRouteSatisfied?: boolean;
   /** Queued maintenance follows this batch; translate and version once after it. */
   maintenanceQueued?: boolean;
+  /** The active source update has later batches; record the version after the last one. */
+  versionDeferred?: boolean;
   unfinishedIndexerTasks?: boolean;
   taskPreparation?: "cleared" | "resume-requested" | undefined;
   projectRoot: string;

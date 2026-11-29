@@ -51,6 +51,8 @@ const requestSchema = z.object({
   batch_candidates: z.array(z.unknown()).optional(),
   review_ready: z.boolean().optional(),
   build_pending: z.boolean().optional(),
+  /** A source update with later batches: the workspace version is recorded once, after the last batch. */
+  version_deferred: z.literal(true).optional(),
   program_blocks: z.array(z.object({ token: z.string(), source_ref: z.string(), fact_ref: z.string(), markdown: z.string(), declaration_status: z.string().optional() }).strict()).optional(),
   refresh_sources: z.array(z.string().min(1)).min(1).optional(),
   merge_context: z.object({ approved_markdown: z.string().nullable(), draft_markdown: z.string() }).strict().optional(),
@@ -215,6 +217,7 @@ export async function prepareApprovedRevision(input: {
   persist?: boolean;
   batch_candidates?: CandidateRecord[];
   build_pending?: boolean;
+  version_deferred?: boolean;
   requirements?: ProductionRequirements["requirements"];
   processed_scopes?: ProcessedScope[];
   retirements?: ApprovedRevision["retirements"];
@@ -297,9 +300,13 @@ export async function prepareApprovedRevision(input: {
       ? await prepareRevisionProgramBlocks(input.projectRoot, target.source_refs, regenerationScopes,
         target.sections.flatMap(section => section.references)) : undefined;
     if (input.regenerate && !programBlocks?.length) throw new TypeError("No applicable program blocks in the selected page sources. Inspect its Provider/materials; do not submit the old table as regenerated. Cancel or adjust this maintenance request before continuing.");
-    const buildPending = input.build_pending || (input.replace_current && (await readApprovedRevision(input.projectRoot))?.build_pending);
+    const current = input.replace_current ? await readApprovedRevision(input.projectRoot) : undefined;
+    const buildPending = input.build_pending || current?.build_pending;
+    // Later pages of the same update keep its deferred version step.
+    const versionDeferred = input.version_deferred || current?.version_deferred;
     const payload = { target, instruction: input.instruction.trim(), requirements,
       ...(buildPending ? { build_pending: true } : {}),
+      ...(versionDeferred ? { version_deferred: true as const } : {}),
       ...(input.regenerate ? { regenerate: true } : {}),
       ...(programBlocks === undefined ? {} : { program_blocks: programBlocks }),
       ...(input.batch_candidates === undefined ? {} : { batch_candidates: input.batch_candidates }),

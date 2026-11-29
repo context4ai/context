@@ -207,7 +207,7 @@ export function createContextWorkflowFacts(
     // version once after the queue is empty instead of after every batch.
     translation: { route_satisfied: partialDelivery || observation.maintenanceQueued === true || observation.translationRouteSatisfied !== false },
     version: { current: observation.versionCurrent !== false,
-      recording_satisfied: partialDelivery || observation.maintenanceQueued === true || ((deliveryReady || outputOnlyMaintenance) && observation.unfinishedIndexerTasks === true) || observation.versionCurrent !== false },
+      recording_satisfied: partialDelivery || observation.maintenanceQueued === true || observation.versionDeferred === true || ((deliveryReady || outputOnlyMaintenance) && observation.unfinishedIndexerTasks === true) || observation.versionCurrent !== false },
     logs: {
       configured: runtimeEvents.configured,
       ...(buildLogPending && hasApprovedKnowledge && packagesCurrent

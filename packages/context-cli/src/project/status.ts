@@ -232,6 +232,7 @@ async function collectProjectStatusSnapshotInternal(
   const observation: ContextWorkflowObservation = {
     versionCurrent: phaseStatus.projectEntryValid && !deferDeliveryChecks ? (await inspectWorkspaceVersion(projectRoot)).current : false,
     maintenanceQueued: maintenanceState.pending.length > 0,
+    versionDeferred: localRevision?.version_deferred === true,
     translationRouteSatisfied: phaseStatus.projectEntryValid && !deferDeliveryChecks
       ? await inspectSiteTranslations(projectRoot, packages).then(result => result.route_satisfied, () => false) : true,
     taskPreparation,
