@@ -14,6 +14,9 @@ const FULL_COMMIT = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u;
 const REQUIRED_OPERATIONS = ["diff-metadata", "blob", "scope-availability"];
 const BATCH_PATHS = 100;
 const SPLIT_DEPTH = 3;
+const MAX_BATCH_ROUNDS = 10_000;
+const FAILED_JOB_STATES = new Set(["failed", "canceled", "cancelled"]);
+export const AUTHORIZATION_REQUIRED = "sourcegraph-authorization-required";
 
 /** `--source-mode` (copied into the environment by the CLI) or `CONTEXT_SOURCE_MODE`.
  * Default `local`: repository sources are read from checkouts and nothing is sent anywhere. */
@@ -75,6 +78,11 @@ function accessLog(): Map<string, { source_ref: string; access: string; site?: s
 export function recordedSourceAccess() {
   return [...accessLog().values()].sort((left, right) => left.source_ref.localeCompare(right.source_ref));
 }
+/** The one authorization step this command needs, if any source waits for it. */
+export function recordedSourceAuthorization(): { reason: string; next_action: typeof SOURCEGRAPH_AUTHORIZATION_ACTION } | undefined {
+  const waiting = [...accessLog().values()].find(item => item.reason_code === AUTHORIZATION_REQUIRED);
+  return waiting ? { reason: waiting.reason!, next_action: SOURCEGRAPH_AUTHORIZATION_ACTION } : undefined;
+}
 
 function commandSite(projectRoot: string) {
   return reuseCommandValue("sourcegraph-site", () => resolveSourcegraphSite(projectRoot).then(resolution => ({
@@ -97,7 +105,7 @@ export function createRemoteRepository(client: SourcegraphClient, repository: st
 }) {
   const prefix = subpath ? `${subpath}/` : "";
   const reads = new Map<string, Promise<Buffer>>();
-  type Waiting = { path: string; resolve: (bytes: Buffer) => void; reject: (error: Error) => void; deferred: number };
+  type Waiting = { path: string; resolve: (bytes: Buffer) => void; reject: (error: Error) => void };
   const queues = new Map<string, Waiting[]>();
   const running = new Map<string, Promise<void>>();
   let unauthorized = false;
@@ -124,20 +132,29 @@ export function createRemoteRepository(client: SourcegraphClient, repository: st
   }
   async function drain(commit: string): Promise<void> {
     const queue = queues.get(commit)!;
-    while (queue.length) {
+    for (let round = 0; queue.length; round++) {
+      // Every round settles at least one file; the cap only guards against a misbehaving server.
+      if (round >= MAX_BATCH_ROUNDS) {
+        for (const item of queue.splice(0)) item.reject(new SourceReadError(`Sourcegraph kept deferring reads of ${repository}; retry the current command.`));
+        return;
+      }
       const batch = queue.splice(0, BATCH_PATHS);
       if (!options.operations.has("blobs")) { await Promise.all(batch.map(item => single(commit, item))); continue; }
       let frames: Awaited<ReturnType<SourcegraphClient["blobs"]>>;
       try { frames = await client.blobs(repository, commit, batch.map(item => `${prefix}${item.path}`)); }
       catch (error) { const failed = await readFailure(error, commit, batch[0]!.path); for (const item of batch) item.reject(failed); continue; }
+      const deferred: Waiting[] = [];
       for (const [index, item] of batch.entries()) {
         const frame = frames[index]!;
         if (frame.path !== `${prefix}${item.path}`) { item.reject(new SourceReadError(`Sourcegraph returned ${frame.path} for ${prefix}${item.path}; no citation state was determined.`)); continue; }
         if ("blob" in frame) { accept(item, commit, frame.blob); continue; }
-        // The batch byte budget ran out before this file: read it in a later batch, alone the second time.
-        if (frame.error.code === "READ_BUDGET_EXCEEDED") { if (item.deferred++) await single(commit, item); else queue.push(item); continue; }
+        // The batch byte budget ran out before this file: read it in a later batch.
+        if (frame.error.code === "READ_BUDGET_EXCEEDED") { deferred.push(item); continue; }
         item.reject(await readFailure(frame.error, commit, item.path));
       }
+      // A batch that settled nothing would repeat itself: read those files one by one.
+      if (deferred.length === batch.length) for (const item of deferred) await single(commit, item);
+      else queue.unshift(...deferred);
     }
   }
   function schedule(commit: string) {
@@ -159,7 +176,7 @@ export function createRemoteRepository(client: SourcegraphClient, repository: st
         result = new Promise<Buffer>((resolve, reject) => {
           const queue = queues.get(commit) ?? [];
           queues.set(commit, queue);
-          queue.push({ path, resolve, reject, deferred: 0 });
+          queue.push({ path, resolve, reject });
           schedule(commit);
         });
         reads.set(key, result);
@@ -186,7 +203,12 @@ export function createRemoteRepository(client: SourcegraphClient, repository: st
           if (failed.code !== "DIFF_TOO_LARGE" || depth >= SPLIT_DEPTH || !options.operations.has("directories")) throw failed;
           const children = new Set<string>();
           for (const commit of [base, head]) {
-            for (const directory of await listAll(commit, scope).catch(() => [] as string[])) {
+            // A directory absent from one commit has no children there; any other failure is real.
+            for (const directory of await listAll(commit, scope).catch((listing: unknown) => {
+              const code = requestFailure(listing).code;
+              if (code === "FILE_NOT_FOUND" || code === "NOT_A_DIRECTORY") return [] as string[];
+              throw listing;
+            })) {
               const child = directory.slice(scope ? scope.length + 1 : 0).split("/")[0];
               if (child) children.add(`${scope ? `${scope}/` : ""}${child}`);
             }
@@ -215,6 +237,8 @@ export function createRemoteRepository(client: SourcegraphClient, repository: st
           const failed = requestFailure(error);
           if (failed.code === "FILE_NOT_FOUND" || failed.code === "NOT_A_DIRECTORY") return true;
           if (failed.code !== "DIRECTORY_LIMIT" || depth >= SPLIT_DEPTH) return false;
+          // Too large to list means it exists in this commit.
+          if (scope !== subpath) found.add(scope.slice(prefix.length));
           const level = (scope ? scope.split("/").length : 0) + 1;
           const children = new Set(wanted.map(path => `${prefix}${path}`).filter(path => !scope || path.startsWith(`${scope}/`))
             .map(path => path.split("/").slice(0, level)).filter(parts => parts.length === level).map(parts => parts.join("/")));
@@ -243,7 +267,7 @@ export interface PrepareOptions { intervalMs?: number; timeoutMs?: number; repor
 /** `update --pending` only: make the registered commit readable with a content-only
  * preparation, then wait a bounded time. Limits and refusals are reported, never retried. */
 async function prepareCommit(client: SourcegraphClient, repository: string, commit: string, subpath: string,
-  availability: ScopeAvailability, options: PrepareOptions): Promise<{ ready: true } | { ready: false; reason: string }> {
+  availability: ScopeAvailability, options: PrepareOptions): Promise<{ ready: true } | { ready: false; reason: string; unauthorized?: true }> {
   const group = availability.Paths?.find(item => item.Path === subpath)?.Group;
   const seconds = Math.round(availability.PreviousSyncSeconds ?? 0);
   (options.report ?? (line => process.stderr.write(`${line}\n`)))(`[context source] preparing ${repository} at ${commit.slice(0, 12)} on Sourcegraph`
@@ -255,6 +279,7 @@ async function prepareCommit(client: SourcegraphClient, repository: string, comm
     if (result.state === "failed") return { ready: false, reason: `Sourcegraph could not prepare ${repository} at ${commit}${job ? ` (job ${job})` : ""}.` };
   } catch (error) {
     const failed = requestFailure(error);
+    if (failed.status === 401) return { ready: false, reason: failed.message, unauthorized: true };
     const scope = typeof failed.detail?.scope === "string" ? ` for this ${failed.detail.scope}` : "";
     return { ready: false, reason: `Sourcegraph cannot prepare ${repository} at ${commit} now: ${failed.code ?? failed.status}${scope}`
       + `${failed.retryAfter ? `, retry after ${failed.retryAfter} s` : ""}. ${failed.message}` };
@@ -263,6 +288,11 @@ async function prepareCommit(client: SourcegraphClient, repository: string, comm
   for (;;) {
     const current = await client.scopeAvailability(repository, commit, [subpath]).catch(() => undefined);
     if (current?.Observed && current.Paths?.find(item => item.Path === subpath)?.ContentReady) return { ready: true };
+    // A failed job never makes the commit readable; stop instead of waiting out the bound.
+    const state = job ? await client.job(repository, job).catch(() => undefined) : undefined;
+    if (state?.state && FAILED_JOB_STATES.has(state.state)) {
+      return { ready: false, reason: `Sourcegraph could not prepare ${repository} at ${commit} (job ${job} ${state.state}${state.error ? `: ${state.error.slice(0, 200)}` : ""}).` };
+    }
     if (Date.now() >= deadline) break;
     await new Promise(resolve => setTimeout(resolve, options.intervalMs ?? 3000));
   }
@@ -271,35 +301,44 @@ async function prepareCommit(client: SourcegraphClient, repository: string, comm
 
 /** Decides once per command how a repository source is read. `local` mode never
  * reaches the network. `remote` skips a repository Sourcegraph cannot serve; `auto`
- * falls back to the local checkout. Only the registered commit decides readability. */
-export function repositoryAccess(projectRoot: string, sourceRef: string, entry: RepoEntry, options: { prepare?: PrepareOptions } = {}): Promise<RepositoryAccess> {
+ * falls back to the local checkout, except while authorization is pending. Only the
+ * registered commit decides readability. */
+export async function repositoryAccess(projectRoot: string, sourceRef: string, entry: RepoEntry, options: { prepare?: PrepareOptions } = {}): Promise<RepositoryAccess> {
   const mode = sourceMode();
-  if (mode === "local") return Promise.resolve({ access: "local" });
+  if (mode === "local") return { access: "local" };
   // One workspace per command: the decision depends on the registration and the mode only.
-  return reuseCommandValue(`repository-source-access:${JSON.stringify([entry.id, entry.remote, entry.ref, entry.subpath ?? "", mode])}`, () => {
-    const decided = decide(projectRoot, entry, mode, options).then(result => {
-      accessLog().set(sourceRef, { source_ref: sourceRef, access: result.access,
-        ...(result.access === "remote" ? { site: result.site, repository: result.repository, commit: result.commit } : {}),
-        ...(result.access === "skipped" ? { reason_code: result.reason_code, reason: result.reason } : {}),
-        ...(result.access === "local" && result.reason ? { reason: result.reason } : {}) });
-      return result;
-    });
-    return decided;
+  // A later call that may prepare decides again unless the commit is already readable.
+  const decisions = reuseCommandValue("repository-source-access", () => new Map<string, Promise<RepositoryAccess>>());
+  const key = JSON.stringify([entry.id, entry.remote, entry.ref, entry.subpath ?? "", mode]);
+  const previous = decisions.get(key);
+  if (previous && (!options.prepare || (await previous).access === "remote")) return previous;
+  const decided = decide(projectRoot, entry, mode, options).then(result => {
+    accessLog().set(sourceRef, { source_ref: sourceRef, access: result.access,
+      ...(result.access === "remote" ? { site: result.site, repository: result.repository, commit: result.commit } : {}),
+      ...(result.access === "skipped" ? { reason_code: result.reason_code, reason: result.reason } : {}),
+      ...(result.access === "local" && result.reason ? { reason: result.reason } : {}) });
+    return result;
   });
+  decisions.set(key, decided);
+  return decided;
 }
 
 async function decide(projectRoot: string, entry: RepoEntry, mode: "remote" | "auto", options: { prepare?: PrepareOptions }): Promise<RepositoryAccess> {
-  const unavailable = (reason_code: string, reason: string, next_action?: Readonly<Record<string, unknown>>): RepositoryAccess => mode === "auto"
+  const unavailable = (reason_code: string, reason: string): RepositoryAccess => mode === "auto"
     ? { access: "local", reason: `${reason} Using the local checkout.` }
-    : { access: "skipped", reason_code, reason, ...(next_action ? { next_action } : {}) };
+    : { access: "skipped", reason_code, reason };
+  // Authorization is one MCP call away, so even auto mode asks for it rather than
+  // falling back to a checkout that may not exist; a refused authorization falls back.
+  const authorize = (reason: string): RepositoryAccess => ({ access: "skipped", reason_code: AUTHORIZATION_REQUIRED, reason,
+    next_action: SOURCEGRAPH_AUTHORIZATION_ACTION });
   const { resolution, client } = await commandSite(projectRoot);
-  if (resolution.state === "authorization-required") return unavailable("sourcegraph-authorization-required", resolution.reason, resolution.next_action);
+  if (resolution.state === "authorization-required") return authorize(resolution.reason);
   if (resolution.state === "token-limit") return unavailable("sourcegraph-token-limit", resolution.reason);
   const onUnauthorized = resolution.origin === "authorization" ? () => forgetSourcegraphToken(projectRoot) : async () => undefined;
   const unauthorized = async () => {
     await onUnauthorized();
     return resolution.origin === "authorization"
-      ? unavailable("sourcegraph-authorization-required", "Sourcegraph rejected the saved temporary token (expired or revoked).", SOURCEGRAPH_AUTHORIZATION_ACTION)
+      ? authorize("Sourcegraph rejected the saved temporary token (expired or revoked).")
       : unavailable("sourcegraph-token-rejected", "Sourcegraph rejected SOURCEGRAPH_API_TOKEN.");
   };
   const remote = parseRepositoryRemote(entry.remote);
@@ -335,6 +374,7 @@ async function decide(projectRoot: string, entry: RepoEntry, mode: "remote" | "a
   if (!availability.Observed || !scope.ContentReady) {
     const prepared = options.prepare && operations.has("prepare-content")
       ? await prepareCommit(client!, remote.name, entry.ref, subpath, availability, options.prepare) : undefined;
+    if (prepared && !prepared.ready && prepared.unauthorized) return unauthorized();
     if (!prepared?.ready) {
       return unavailable("revision-unavailable", prepared?.reason ?? `Sourcegraph cannot read ${remote.name} at the registered commit ${entry.ref} yet. `
         + "context update --pending prepares it when the site allows; otherwise restore the local checkout.");

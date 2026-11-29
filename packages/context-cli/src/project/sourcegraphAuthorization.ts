@@ -88,8 +88,10 @@ export async function authorizeSourcegraph(projectRoot: string, input: { code?: 
     { category: ErrorCategory.UserInputInvalid, next_action: SOURCEGRAPH_AUTHORIZATION_ACTION });
   let host: URL;
   try { host = new URL(input.host); } catch { host = new URL("invalid:"); }
-  if (host.protocol !== "https:" && !(host.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(host.hostname))) {
-    throw new ContextError(ExitCode.UserError, "--host must be the https API root returned by authorize_cli", { category: ErrorCategory.UserInputInvalid });
+  if ((host.protocol !== "https:" && !(host.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(host.hostname)))
+    || host.username || host.password || host.search || host.hash) {
+    throw new ContextError(ExitCode.UserError, "--host must be the https API root returned by authorize_cli, without credentials, query or fragment",
+      { category: ErrorCategory.UserInputInvalid });
   }
   const url = input.host.replace(/\/+$/u, "");
   let exchanged: Awaited<ReturnType<typeof exchangeSourcegraphCode>>;

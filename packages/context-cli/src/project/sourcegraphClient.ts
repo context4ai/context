@@ -20,6 +20,14 @@ export type BlobFrame = { path: string; blob: RemoteBlob } | { path: string; err
 export interface PrepareResult { state?: string; stage?: string; job_id?: string; [key: string]: unknown }
 
 const TIMEOUT_MS = 120_000;
+const FULL_COMMIT = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u;
+
+/** A response for a full commit must not name another one. */
+function requireCommit(requested: string, answered: unknown, status: number): void {
+  if (FULL_COMMIT.test(requested) && typeof answered === "string" && answered && answered !== requested) {
+    throw new SourcegraphRequestError(`Sourcegraph answered for commit ${answered.slice(0, 12)} instead of ${requested.slice(0, 12)}`, status);
+  }
+}
 
 /** Git's object id of a blob: sha1("blob <length>\0<bytes>"). */
 export function gitBlobId(bytes: Uint8Array): string {
@@ -99,6 +107,7 @@ export function createSourcegraphClient(site: SourcegraphSite, fetchImpl: typeof
     },
     async blob(repository: string, revision: string, path: string): Promise<RemoteBlob> {
       const response = await post("/v1/repo/blob", repository, { Revision: revision, Path: path });
+      requireCommit(revision, response.headers.get("x-sourcegraph-commit"), response.status);
       return { bytes: Buffer.from(await response.arrayBuffer()), oid: response.headers.get("x-sourcegraph-blob-oid") ?? "",
         kind: response.headers.get("x-sourcegraph-kind") ?? "" };
     },
@@ -118,6 +127,7 @@ export function createSourcegraphClient(site: SourcegraphSite, fetchImpl: typeof
         return value;
       };
       const head = line();
+      requireCommit(revision, head.Commit, response.status);
       if (head.Count !== paths.length) throw new SourcegraphRequestError("Sourcegraph returned a different number of raw frames", response.status);
       const frames: BlobFrame[] = [];
       for (let index = 0; index < paths.length; index++) {
@@ -134,7 +144,14 @@ export function createSourcegraphClient(site: SourcegraphSite, fetchImpl: typeof
         frames.push({ path, blob: { bytes: Buffer.from(body.subarray(offset, offset + size)), oid: String(frame.BlobOID ?? ""), kind: String(frame.Kind ?? "") } });
         offset += size;
       }
+      if (offset !== body.length) throw new SourcegraphRequestError("Sourcegraph returned trailing bytes after raw frames", response.status);
       return frames;
+    },
+    /** The state and error of one preparation job, from the repository view; undefined once it is no longer listed. */
+    async job(repository: string, jobId: string): Promise<{ state?: string; error?: string } | undefined> {
+      const view = await json<{ jobs?: Array<{ job_id?: string; state?: string; error?: string }> }>(send(
+        sourcegraphEndpoint(site.url, `/v1/repo/availability?repo=${encodeURIComponent(repository)}`), { headers: headers() }, fetchImpl));
+      return view.jobs?.find(item => item.job_id === jobId);
     },
     /** Content-only preparation of a full commit. A new key per attempt: replaying a key
      * returns its original job, which would repeat an earlier failure. */

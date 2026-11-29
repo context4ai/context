@@ -22,7 +22,7 @@ import { larkSnapshotIdentityDiagnostic } from "./larkSourceIdentity.js";
 import { collectPackageFreshness, type PackageFreshness } from "./packageBuilder.js";
 import { documentSnapshotLookup } from "./documentBatchManifest.js";
 import { diagnoseRepoSources, listRepoSources, type RepoSourceRecord, type RepoSourceStatus } from "./repoSources.js";
-import { repositoryAccess, sourceMode } from "./remoteSourceAccess.js";
+import { AUTHORIZATION_REQUIRED, repositoryAccess, sourceMode } from "./remoteSourceAccess.js";
 import { loadSourcesRegistry } from "@c4a/context";
 import { readProjectCloseStatus, type ProjectCloseStatus } from "./close.js";
 import type {
@@ -167,8 +167,14 @@ async function withSourceAccess(projectRoot: string, statuses: RepoSourceStatus[
           + "Writing new pages or parsing code still needs one."],
         agent_hints: status.agent_hints.filter(hint => !hint.startsWith("repo-local-checkout")) };
     }
+    // Waiting for authorization is not a reason to clone: the step is reported once, at top level.
+    if (access.access === "skipped" && access.reason_code === AUTHORIZATION_REQUIRED) {
+      return { ...status, access: "skipped" as const, access_reason: access.reason, access_reason_code: access.reason_code,
+        diagnostics: ["waiting for Sourcegraph authorization (see source_authorization); a local checkout is needed only to write new pages or parse code."],
+        agent_hints: status.agent_hints.filter(hint => !hint.startsWith("repo-local-checkout")) };
+    }
     return { ...status, access: access.access, ...(access.reason ? { access_reason: access.reason } : {}),
-      ...(access.access === "skipped" && access.next_action ? { access_next_action: access.next_action } : {}) };
+      ...(access.access === "skipped" ? { access_reason_code: access.reason_code } : {}) };
   }));
 }
 

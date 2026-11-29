@@ -11,6 +11,7 @@ import { collectProjectStatus } from "../project/status.js";
 import { verifyProjectWorkspace } from "../project/verify.js";
 import { withCommandReadCache } from "../project/commandReadCache.js";
 import { startFakeSourcegraph } from "./fakeSourcegraph.fixture.js";
+import { authorizeSourcegraph } from "../project/sourcegraphAuthorization.js";
 
 const roots: string[] = [];
 const closers: Array<() => Promise<void>> = [];
@@ -84,15 +85,23 @@ test("an update without a checkout prepares exactly what the local checkout prep
   expect(unchecked.issues.some(issue => issue.code === "source-read-failed")).toBe(true);
 });
 
-test("remote mode leaves out a repository it cannot read and reports the authorization step", async () => {
+test("remote and auto modes leave out a repository waiting for authorization and report the step once", async () => {
   const { root } = await movedWorkspace();
-  process.env.CONTEXT_SOURCE_MODE = "remote";
-  const result = await withCommandReadCache(() => beginKnowledgeUpdate(root, { scopes: [scope] }));
-  expect(result).toMatchObject({ outcome: "sources-skipped",
-    skipped_sources: [{ source_ref: DOCUMENT_REVISION_SOURCE_REF, reason_code: "sourcegraph-authorization-required" }],
-    next_action: { mcp_tool: "authorize_cli", command: "context source sourcegraph-auth --code <code> --host <host> --format json" } });
-  expect(await readKnowledgeUpdate(root)).toBeUndefined();
-  process.env.CONTEXT_SOURCE_MODE = "auto";
+  for (const mode of ["remote", "auto"]) {
+    process.env.CONTEXT_SOURCE_MODE = mode;
+    const result = await withCommandReadCache(() => beginKnowledgeUpdate(root, { scopes: [scope] }));
+    expect(result).toMatchObject({ outcome: "sources-skipped",
+      skipped_sources: [{ source_ref: DOCUMENT_REVISION_SOURCE_REF, reason_code: "sourcegraph-authorization-required" }],
+      source_authorization: { next_action: { mcp_tool: "authorize_cli" } },
+      next_action: { mcp_tool: "authorize_cli", command: "context source sourcegraph-auth --code <code> --host <host> --format json" } });
+    // The step appears once, at top level.
+    expect(JSON.stringify(result).split("authorize_cli\"").length - 1).toBe(2);
+    expect(JSON.stringify((result as unknown as { skipped_sources: unknown[] }).skipped_sources)).not.toContain("next_action");
+    expect(JSON.stringify(result)).not.toContain("recovery-plan");
+    expect(await readKnowledgeUpdate(root)).toBeUndefined();
+  }
+  // After a refused authorization, auto reads the checkout.
+  await authorizeSourcegraph(root, { refused: "TEMPORARY_TOKEN_LIMIT" });
   expect(await withCommandReadCache(() => beginKnowledgeUpdate(root, { scopes: [scope] }))).toMatchObject({ outcome: "update-prepared",
     source_access: [{ source_ref: DOCUMENT_REVISION_SOURCE_REF, access: "local" }] });
 });

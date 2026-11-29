@@ -22,8 +22,14 @@ export interface FakeSourcegraphOptions {
   /** Diff scopes (repository paths, "" for root) too large to answer. */
   diffTooLarge?: Set<string>;
   directoryLimit?: Set<string>;
+  /** Per directory path: an error answer for directory lists. */
+  directoryErrors?: Map<string, { status: number; code: string }>;
   /** Content preparation: polls until the commit becomes readable, or an error answer. */
-  prepare?: { polls: number } | { status: number; code: string; retryAfter?: number; detail?: Record<string, unknown> } | { never: true };
+  prepare?: { polls: number } | { status: number; code: string; retryAfter?: number; detail?: Record<string, unknown> } | { never: true } | { failed: string };
+  /** Raw-frame answers with extra bytes after the last frame. */
+  trailing?: boolean;
+  /** Blob answers that name another commit. */
+  otherCommit?: string;
   /** One-time codes: a token answer or an error answer. */
   codes?: Map<string, { token: string } | { status: number; code: string }>;
 }
@@ -33,6 +39,7 @@ export interface FakeRequest { method: string; route: string; authorization?: st
 export async function startFakeSourcegraph(options: FakeSourcegraphOptions) {
   const requests: FakeRequest[] = [];
   const pendingPolls = new Map<string, number>();
+  const jobs: Array<{ job_id: string; state: string; error?: string }> = [];
   const git = (args: string[], input?: string) => execFileSync("git", ["-C", options.repo, ...args], { maxBuffer: 1 << 26, ...(input ? { input } : {}) });
   const tryGit = (args: string[]) => { try { return git(args); } catch { return undefined; } };
   const groupOf = (path: string) => options.groups?.find(group => path === group || path.startsWith(`${group}/`));
@@ -90,14 +97,14 @@ export async function startFakeSourcegraph(options: FakeSourcegraphOptions) {
       const result = blob(revision, path);
       if ("code" in result) return error(response, result.status, result.code);
       response.writeHead(200, { "Content-Type": "text/plain", "X-Sourcegraph-Content-Type": "application/octet-stream",
-        "x-sourcegraph-blob-oid": result.oid, "X-SOURCEGRAPH-KIND": result.kind, "X-Sourcegraph-Commit": revision });
+        "x-sourcegraph-blob-oid": result.oid, "X-SOURCEGRAPH-KIND": result.kind, "X-Sourcegraph-Commit": options.otherCommit ?? revision });
       return response.end(result.bytes);
         },
     "/v1/repo/blobs": (body, revision, response) => {
       const paths = body?.Paths as string[];
       const failed = readable(revision, []);
       if (failed) return error(response, 404, failed);
-      const parts: Buffer[] = [Buffer.from(`${JSON.stringify({ Commit: revision, Count: paths.length })}\n`)];
+      const parts: Buffer[] = [Buffer.from(`${JSON.stringify({ Commit: options.otherCommit ?? revision, Count: paths.length })}\n`)];
       let used = 0;
       for (const path of paths) {
         const result = options.groups && !groupOf(path) ? { status: 400, code: "PATH_NOT_REGISTERED" } : blob(revision, path);
@@ -109,7 +116,7 @@ export async function startFakeSourcegraph(options: FakeSourcegraphOptions) {
         parts.push(Buffer.from(`${JSON.stringify({ Path: path, Kind: result.kind, BlobOID: result.oid, Size: result.bytes.length })}\n`), result.bytes);
       }
       response.writeHead(200, { "Content-Type": "application/vnd.sourcegraph.raw-frames", "X-Sourcegraph-Commit": revision });
-      return response.end(Buffer.concat(parts));
+      return response.end(Buffer.concat([...parts, ...options.trailing ? [Buffer.from("extra")] : []]));
         },
     "/v1/repo/diff": (body, revision, response) => {
       const base = String(body?.Base), head = String(body?.Head);
@@ -131,6 +138,8 @@ export async function startFakeSourcegraph(options: FakeSourcegraphOptions) {
       const path = String(body?.Path ?? "");
       if (!observed(revision)) return error(response, 404, "REVISION_NOT_ELIGIBLE");
       if (options.directoryLimit?.has(path)) return error(response, 422, "DIRECTORY_LIMIT");
+      const failure = options.directoryErrors?.get(path);
+      if (failure) return error(response, failure.status, failure.code);
       const found = path ? entry(revision, path) : { type: "tree" };
       if (!found) return error(response, 404, "FILE_NOT_FOUND");
       if (found.type !== "tree") return error(response, 422, "NOT_A_DIRECTORY");
@@ -140,11 +149,13 @@ export async function startFakeSourcegraph(options: FakeSourcegraphOptions) {
       return json(response, { Commit: revision, Path: path, Directories: listed.slice(start, start + first), HasMoreResults: start + first < listed.length,
         ...(start + first < listed.length ? { NextCursor: String(start + first) } : {}) });
         },
+    "/v1/repo/availability": (_body, _revision, response) => json(response, { name: options.repository, jobs }),
     "/api/admin/v1/repo/prepare": (body, revision, response) => {
       const prepare = options.prepare ?? { polls: 1 };
       if ("code" in prepare) return error(response, prepare.status, prepare.code, prepare.detail ? { Detail: prepare.detail } : {},
         prepare.retryAfter ? { "Retry-After": String(prepare.retryAfter) } : {});
       if ("polls" in prepare) pendingPolls.set(String(body?.commit), prepare.polls);
+      jobs.push({ job_id: "job-1", state: "failed" in prepare ? "failed" : "queued", ...("failed" in prepare ? { error: prepare.failed } : {}) });
       return json(response, { job_id: "job-1", state: "queued" }, 202);
         },
   };

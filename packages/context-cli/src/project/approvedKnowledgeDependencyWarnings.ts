@@ -40,8 +40,7 @@ async function classifyCitation(sectionId: string, reference: ArticleSourceRefer
   } catch (error) {
     if (!(error instanceof SourceReadError)) throw error;
     const authorize = (error.detail?.next_action as { mcp_tool?: unknown } | undefined)?.mcp_tool === "authorize_cli";
-    return { kind: "unchecked", reason: authorize ? `${error.message} Call the Sourcegraph MCP tool authorize_cli (client "context"), `
-      + "then run context source sourcegraph-auth --code <code> --host <host> --format json." : error.message };
+    return { kind: "unchecked", reason: authorize ? `${error.message} Authorize as source_authorization describes.` : error.message };
   }
 }
 

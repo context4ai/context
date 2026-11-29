@@ -12,7 +12,14 @@ import { parseFrontmatterLoose, validateApprovedMarkdown } from "./verifyFrontma
 import type { ProjectVerifyIssue, ProjectVerifyResult } from "./verifyTypes.js";
 import { findContextProjectRoot } from "./workspace.js";
 import { knowledgeAssetReferences, unprojectedSourceAssetLinks } from "./knowledgeAssets.js";
-import { recordedSourceAccess, sourceMode } from "./remoteSourceAccess.js";
+import { recordedSourceAccess, recordedSourceAuthorization, sourceMode } from "./remoteSourceAccess.js";
+
+/** Remote source modes report how each cited repository was read and any pending authorization. */
+function verifySourceAccess(): Pick<ProjectVerifyResult, "sourceAccess" | "sourceAuthorization"> {
+  if (sourceMode() === "local") return {};
+  const sourceAccess = recordedSourceAccess(), sourceAuthorization = recordedSourceAuthorization();
+  return { ...(sourceAccess.length ? { sourceAccess } : {}), ...(sourceAuthorization ? { sourceAuthorization } : {}) };
+}
 import {
   groupProjectVerifyIssues,
   pagedProjectVerifyIssues,
@@ -169,12 +176,11 @@ export async function verifyProjectWorkspace(
     issues.push(...await approvedKnowledgeDependencyWarnings(projectRoot, options.approvedStructureOverride));
   }
 
-  const sourceAccess = sourceMode() === "local" ? [] : recordedSourceAccess();
   return {
     ok: issues.every((issue) => issue.severity !== "error"),
     evidenceStatus: evidenceStatusForIssues(issues),
     issues,
-    ...(sourceAccess.length ? { sourceAccess } : {}),
+    ...verifySourceAccess(),
   };
 }
 
@@ -202,9 +208,11 @@ function formatProjectVerifyResult(
             command: "context verify --view diagnostics --page-size 25 --format json",
           },
           ...(result.sourceAccess ? { source_access: result.sourceAccess } : {}),
+          ...(result.sourceAuthorization ? { source_authorization: result.sourceAuthorization } : {}),
         }
       : { ok: result.ok, evidence_status: result.evidenceStatus, summary: { errors, warnings }, issues: result.issues,
-        ...(result.sourceAccess ? { source_access: result.sourceAccess } : {}) }, null, 2)}\n`;
+        ...(result.sourceAccess ? { source_access: result.sourceAccess } : {}),
+        ...(result.sourceAuthorization ? { source_authorization: result.sourceAuthorization } : {}) }, null, 2)}\n`;
   }
   const accessLines = (result.sourceAccess ?? []).map(item => `[source] ${item.source_ref}: ${item.access}`
     + `${item.site ? ` (${item.site}, ${item.repository} at ${item.commit})` : ""}${item.reason ? `: ${item.reason}` : ""}`);

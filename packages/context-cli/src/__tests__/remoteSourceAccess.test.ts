@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { registeredArticleSourceReader, registeredRepoHistoryReader } from "../project/articleSourceReader.js";
 import { withCommandReadCache } from "../project/commandReadCache.js";
 import { uncitedRepositoryChanges } from "../project/uncitedRepositoryChanges.js";
-import { applySourceModeOption, parseRepositoryRemote, recordedSourceAccess, repositoryAccess, sourceMode } from "../project/remoteSourceAccess.js";
+import { applySourceModeOption, parseRepositoryRemote, recordedSourceAccess, recordedSourceAuthorization, repositoryAccess, sourceMode } from "../project/remoteSourceAccess.js";
 import { authorizeSourcegraph } from "../project/sourcegraphAuthorization.js";
 import { gitBlobId } from "../project/sourcegraphClient.js";
 import { readSourceStatus } from "../project/statusReaders.js";
@@ -326,4 +326,137 @@ test("status marks a remotely readable source instead of asking for its checkout
     remote_access: { site: fake.url, repository: "acme/widgets", commit: to } });
   expect(remote.sourceStatuses[0]!.agent_hints).toEqual([]);
   expect(remote.sourceStatuses[0]!.diagnostics.join(" ")).toContain("need no local checkout");
+});
+
+async function addCommit(repo: string, files: Record<string, string>) {
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(join(repo, path, ".."), { recursive: true });
+    await writeFile(join(repo, path), content);
+  }
+  git(repo, "add", "-A"); git(repo, "commit", "-qm", "more");
+  return git(repo, "rev-parse", "HEAD");
+}
+
+test("a directory too large to list still exists, so only its new subdirectories are marked new", async () => {
+  const { repo, root, to } = await fixture();
+  const next = await addCommit(repo, { "pkg/sub/dir/new.ts": "a\n", "pkg/sub/dir/b/new.ts": "b\n" });
+  git(join(root, "checkout"), "fetch", "-q", "origin");
+  const request = [{ source_ref: SOURCE, from: to, to: next, cited: new Set<string>() }];
+  const local = await withCommandReadCache(() => uncitedRepositoryChanges(root, request));
+  expect(local[0]!.groups).toEqual([{ directory: "dir/b", added: 1, modified: 0, deleted: 0, new_directory: true },
+    { directory: "dir", added: 1, modified: 0, deleted: 0 }]);
+  const fake = await server(repo, { directoryLimit: new Set(["pkg/sub", "pkg/sub/dir"]) });
+  remoteMode(fake.url);
+  expect(await withCommandReadCache(() => uncitedRepositoryChanges(root, request))).toEqual(local);
+});
+
+test("a split diff reports the comparison as unknown when a subdirectory cannot be listed", async () => {
+  const { repo, root, from, to } = await fixture();
+  const request = [{ source_ref: SOURCE, from, to, cited: new Set<string>() }];
+  const fake = await server(repo, { diffTooLarge: new Set(["pkg/sub"]), directoryErrors: new Map([["pkg/sub", { status: 503, code: "DEPENDENCY_UNAVAILABLE" }]]) });
+  remoteMode(fake.url);
+  const result = await withCommandReadCache(() => uncitedRepositoryChanges(root, request));
+  expect(result[0]!.unavailable).toContain("DEPENDENCY_UNAVAILABLE");
+  expect(result[0]!.groups).toEqual([]);
+});
+
+test("files over the batch budget stay batched while batches make progress", async () => {
+  const { repo, root } = await fixture();
+  const files: Record<string, string> = {};
+  for (let index = 0; index < 100; index++) files[`pkg/sub/many/f${String(index).padStart(3, "0")}.md`] = `${"x".repeat(99)}\n`;
+  const next = await addCommit(repo, files);
+  const registry = join(root, "sources/repo/index.yaml");
+  await writeFile(registry, (await readFile(registry, "utf8")).replace(/ref: [a-f0-9]+/u, `ref: ${next}`));
+  // About 40 files fit in one batch, so 100 files need at least three.
+  const fake = await server(repo, { batchBudget: 4000 });
+  remoteMode(fake.url);
+  const texts = await withCommandReadCache(async () => {
+    const read = await registeredArticleSourceReader(root);
+    return Promise.all(Object.keys(files).map(path => read(SOURCE, path.slice("pkg/sub/".length))));
+  });
+  expect(texts.every(text => text.length === 100)).toBe(true);
+  const batches = fake.requests.filter(item => item.route === "/v1/repo/blobs").length;
+  expect(batches).toBeGreaterThanOrEqual(3);
+  expect(batches).toBeLessThanOrEqual(4);
+  expect(fake.requests.filter(item => item.route === "/v1/repo/blob")).toHaveLength(0);
+  // A single file over the budget is read alone.
+  const tight = await server(repo, { batchBudget: 10 });
+  remoteMode(tight.url);
+  expect(await withCommandReadCache(async () => (await registeredArticleSourceReader(root))(SOURCE, "many/f000.md"))).toHaveLength(100);
+  expect(tight.requests.filter(item => item.route === "/v1/repo/blob")).toHaveLength(1);
+});
+
+test("raw answers with trailing bytes or another commit are read failures", async () => {
+  const { repo, root, from } = await fixture();
+  for (const [options, blobs] of [[{ trailing: true }, true], [{ otherCommit: from }, true], [{ otherCommit: from }, false]] as const) {
+    const fake = await server(repo, { ...options, ...(blobs ? {} : { operations: ["diff-metadata", "blob", "scope-availability"] }) });
+    remoteMode(fake.url);
+    expect(await withCommandReadCache(async () => reasonOf((await registeredArticleSourceReader(root))(SOURCE, "a.md")))).toBe("source-read-failed");
+  }
+});
+
+test("only the API root is accepted as an authorization host", async () => {
+  const { root } = await fixture();
+  for (const host of ["https://user:pass@example.com", "https://example.com/?x=1", "https://example.com/#top"]) {
+    await expect(authorizeSourcegraph(root, { code: "sgc_x", host })).rejects.toThrow("without credentials");
+  }
+});
+
+test("auto mode asks for authorization once instead of falling back to checkouts", async () => {
+  const { repo, root } = await fixture();
+  await rm(join(root, "checkout"), { recursive: true, force: true });
+  process.env.CONTEXT_SOURCE_MODE = "auto";
+  const registry = await loadSourcesRegistry({ rootDir: root });
+  await withCommandReadCache(async () => {
+    expect(await repositoryAccess(root, SOURCE, registry.repos[0]!)).toMatchObject({ access: "skipped", reason_code: "sourcegraph-authorization-required" });
+    expect(recordedSourceAccess()[0]).not.toHaveProperty("next_action");
+    expect(recordedSourceAuthorization()).toMatchObject({ next_action: { mcp_tool: "authorize_cli" } });
+  });
+  const status = await withCommandReadCache(() => readSourceStatus(root));
+  expect(status.sourceStatuses[0]).toMatchObject({ access: "skipped", access_reason_code: "sourcegraph-authorization-required", agent_hints: [] });
+  expect(JSON.stringify(status.sourceStatuses[0])).not.toContain("recovery-plan");
+  // A refused authorization falls back to the checkout.
+  await authorizeSourcegraph(root, { refused: "TEMPORARY_TOKEN_LIMIT" });
+  expect(await withCommandReadCache(() => repositoryAccess(root, SOURCE, registry.repos[0]!))).toMatchObject({ access: "local" });
+  // So does a site that cannot serve the repository.
+  const fake = await server(repo, { operations: ["search"] });
+  remoteMode(fake.url, "auto");
+  expect(await withCommandReadCache(() => repositoryAccess(root, SOURCE, registry.repos[0]!))).toMatchObject({ access: "local" });
+});
+
+test("a later call that may prepare decides again unless the commit is already readable", async () => {
+  const { repo, root, to } = await fixture();
+  const registry = await loadSourcesRegistry({ rootDir: root });
+  const fake = await server(repo, { unobserved: new Set([to]), prepare: { polls: 1 } });
+  remoteMode(fake.url);
+  const prepare = { intervalMs: 5, timeoutMs: 2000, report: () => undefined };
+  await withCommandReadCache(async () => {
+    expect(await repositoryAccess(root, SOURCE, registry.repos[0]!)).toMatchObject({ access: "skipped", reason_code: "revision-unavailable" });
+    expect(await repositoryAccess(root, SOURCE, registry.repos[0]!, { prepare })).toMatchObject({ access: "remote" });
+    const decisions = fake.requests.filter(item => item.route === "/v1/repo/scope-availability").length;
+    expect(await repositoryAccess(root, SOURCE, registry.repos[0]!, { prepare })).toMatchObject({ access: "remote" });
+    expect(fake.requests.filter(item => item.route === "/v1/repo/scope-availability").length).toBe(decisions);
+  });
+});
+
+test("preparation stops early when its job fails or the token is rejected", async () => {
+  const { repo, root, to } = await fixture();
+  const registry = await loadSourcesRegistry({ rootDir: root });
+  const prepare = { intervalMs: 5, timeoutMs: 60_000, report: () => undefined };
+  const failed = await server(repo, { unobserved: new Set([to]), prepare: { failed: "fetch failed" } });
+  remoteMode(failed.url);
+  const started = Date.now();
+  const access = await withCommandReadCache(() => repositoryAccess(root, SOURCE, registry.repos[0]!, { prepare }));
+  expect(access).toMatchObject({ access: "skipped", reason_code: "revision-unavailable" });
+  expect((access as { reason: string }).reason).toContain("job job-1 failed: fetch failed");
+  expect(Date.now() - started).toBeLessThan(5000);
+  // A rejected temporary token is cleared and authorization is asked again.
+  const rejected = await server(repo, { unobserved: new Set([to]), tokens: ["temp-1"], prepare: { status: 401, code: "AUTHENTICATION_REQUIRED" } });
+  delete process.env.SOURCEGRAPH_URL; delete process.env.SOURCEGRAPH_API_TOKEN;
+  const tokenPath = join(root, ".tmp/context-runtime/sourcegraph/token.json");
+  await mkdir(join(tokenPath, ".."), { recursive: true });
+  await writeFile(tokenPath, JSON.stringify({ host: rejected.url, token: "temp-1" }));
+  expect(await withCommandReadCache(() => repositoryAccess(root, SOURCE, registry.repos[0]!, { prepare })))
+    .toMatchObject({ access: "skipped", reason_code: "sourcegraph-authorization-required" });
+  await expect(stat(tokenPath)).rejects.toThrow();
 });

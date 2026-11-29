@@ -65,7 +65,7 @@ export interface RepoSourceStatus {
   access?: "local" | "remote" | "skipped";
   remote_access?: { site: string; repository: string; commit: string };
   access_reason?: string;
-  access_next_action?: Readonly<Record<string, unknown>>;
+  access_reason_code?: string;
 }
 
 export interface AddRepoSourceResult {

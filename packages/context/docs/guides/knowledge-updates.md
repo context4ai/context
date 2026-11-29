@@ -525,8 +525,8 @@ Choose the mode with `CONTEXT_SOURCE_MODE` or `--source-mode` (the option wins):
 | Mode | Behavior |
 | --- | --- |
 | `local` (default) | Checkouts only, exactly as before; Context sends no Sourcegraph request even when a site or token is configured. |
-| `remote` | Every repository source is read from Sourcegraph. A repository it cannot serve is skipped: the update leaves that scope out (its processed version does not move), lists it in `skipped_sources` with the reason and the next step, and continues with the other scopes. |
-| `auto` | Sourcegraph first, per repository; one it cannot serve uses its local checkout, restored as usual when missing. |
+| `remote` | Every repository source is read from Sourcegraph. A repository it cannot serve is skipped: the update leaves that scope out (its processed version does not move), lists it in `skipped_sources` with the reason, and continues with the other scopes. |
+| `auto` | Sourcegraph first, per repository; one the site cannot serve uses its local checkout, restored as usual when missing. Without a token, auto mode asks for authorization like remote mode instead of falling back. |
 
 Sourcegraph can serve a repository when the site declares the remote-read
 operations, the registered `git.remote` names the same code host and repository
@@ -539,7 +539,9 @@ instead of checkout advice. `ready` keeps describing the local checkout.
 
 **Authorization.** The Sourcegraph MCP server the Agent already uses is the only
 configuration needed. When a command needs a token and has none, it returns a
-`next_action` with `mcp_tool: authorize_cli`: call that MCP tool once with
+`next_action` with `mcp_tool: authorize_cli`, once, at top level
+(`source_authorization`); sources waiting for it are listed with
+`reason_code: sourcegraph-authorization-required` and need no clone. Call that MCP tool once with
 `client: "context"`, then run
 
 ```bash

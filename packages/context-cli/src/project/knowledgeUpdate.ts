@@ -29,7 +29,7 @@ import { uncitedRepositoryChanges, type UncitedChanges } from "./uncitedReposito
 import { collectReferenceEvidence, referenceEvidenceKey, type ReferenceEvidence } from "./articleReferenceObservation.js";
 import { fetchSourceCommits } from "./articleSourceReader.js";
 import { prepareRepositoryContents, type RepositoryContentPreparation } from "./repoContentPrefetch.js";
-import { recordedSourceAccess, repositoryAccess, sourceMode } from "./remoteSourceAccess.js";
+import { recordedSourceAccess, recordedSourceAuthorization, repositoryAccess, sourceMode } from "./remoteSourceAccess.js";
 import { loadSourcesRegistry } from "@c4a/context";
 
 export const knowledgeUpdateInputSchema = z.object({
@@ -106,13 +106,18 @@ function stopOnUnreadableSources(unresolved: Awaited<ReturnType<typeof inspectSe
   }
 }
 
-type SkippedSource = { source_ref: string; reason_code: string; reason: string; next_action?: Readonly<Record<string, unknown>> };
+type SkippedSource = { source_ref: string; reason_code: string; reason: string };
 /** Remote source modes decide each scope's repository once; `pending` may prepare its commit on Sourcegraph. */
 async function decideUpdateSourceAccess(projectRoot: string, scopes: ReadonlyArray<{ source_ref: string }>, pending: boolean) {
   const skipped: SkippedSource[] = [];
   const remoteSources = new Set<string>();
   // Command output names how each repository was read, and what was left out.
-  const report = () => sourceMode() === "local" ? {} : { source_access: recordedSourceAccess(), ...(skipped.length ? { skipped_sources: skipped } : {}) };
+  const report = () => {
+    if (sourceMode() === "local") return {};
+    const authorization = recordedSourceAuthorization();
+    return { source_access: recordedSourceAccess(), ...(skipped.length ? { skipped_sources: skipped } : {}),
+      ...(authorization ? { source_authorization: authorization } : {}) };
+  };
   if (sourceMode() === "local") return { skipped, remoteSources, report };
   const sources = await loadSourcesRegistry({ rootDir: projectRoot });
   for (const sourceRef of new Set(scopes.map(scope => scope.source_ref).filter(source => source.startsWith("repo:")))) {
@@ -121,8 +126,7 @@ async function decideUpdateSourceAccess(projectRoot: string, scopes: ReadonlyArr
     if (!entry) continue;
     const access = await repositoryAccess(projectRoot, sourceRef, entry, pending ? { prepare: {} } : {});
     if (access.access === "remote") remoteSources.add(sourceRef);
-    if (access.access === "skipped") skipped.push({ source_ref: sourceRef, reason_code: access.reason_code, reason: access.reason,
-      ...(access.next_action ? { next_action: access.next_action } : {}) });
+    if (access.access === "skipped") skipped.push({ source_ref: sourceRef, reason_code: access.reason_code, reason: access.reason });
   }
   return { skipped, remoteSources, report };
 }
@@ -154,8 +158,8 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
     const { skipped, remoteSources, report } = await decideUpdateSourceAccess(projectRoot, input.scopes, options.pending === true);
     input = { ...input, scopes: input.scopes.filter(scope => !skipped.some(item => item.source_ref === scope.source_ref)) };
     if (!input.scopes.length) {
-      const authorization = skipped.find(item => item.next_action)?.next_action;
-      return { outcome: "sources-skipped" as const, ...report(), next_action: authorization ?? { command: "context status --format json" } };
+      return { outcome: "sources-skipped" as const, ...report(),
+        next_action: recordedSourceAuthorization()?.next_action ?? { command: "context status --format json" } };
     }
     await beginFormatOnlyUpdate(projectRoot);
     const versions = new Map<string, Promise<string>>();
