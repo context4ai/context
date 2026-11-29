@@ -3,6 +3,8 @@ import { ContextError } from "../lib/errors.js";
 import { ExitCode } from "../types/exitCode.js";
 import type { ResourceReadReceiptSet } from "@c4a/agent-graph";
 import { collectProjectStatus } from "./status.js";
+import { SOURCEGRAPH_AUTHORIZATION_ACTION } from "./sourcegraphAuthorization.js";
+import { AUTHORIZATION_REQUIRED } from "./remoteSourceAccess.js";
 import { formatProjectStatus } from "./statusRender.js";
 import { repoContentLinksNeedRepair } from "./repoContentLinks.js";
 import type { ProjectStatus } from "./statusTypes.js";
@@ -14,12 +16,15 @@ import { workflowStatusCommand } from "./workflow/workflowExecutionContext.js";
 import type { ContextWorkflowAuthority } from "./workflow/workflowTypes.js";
 import { workflowRouteOutput } from "./workflow/workflowRouteOutput.js";
 
+const waitsForAuthorization = (source: ProjectStatus["sources"][number]) =>
+  source.access_reason_code === AUTHORIZATION_REQUIRED;
+
 async function projectStatusSummary(status: ProjectStatus, projectRoot: string): Promise<Record<string, unknown>> {
   const { observeKnowledgeMaintenance } = await import("./knowledgeMaintenance.js");
   const maintenance = await observeKnowledgeMaintenance(projectRoot);
   const complete = status.workflow.status === "complete";
   const requestedSourceKeys = [
-    ...status.sources.filter((source) => !source.ready).map((source) => `repo:${source.name}`),
+    ...status.sources.filter((source) => !source.ready && source.access !== "remote" && !waitsForAuthorization(source)).map((source) => `repo:${source.name}`),
     ...status.documentSources
       .filter((source) => !source.snapshotReady)
       .map((source) => `${source.type}:${source.name}`),
@@ -46,6 +51,13 @@ async function projectStatusSummary(status: ProjectStatus, projectRoot: string):
       ...(status.sourceUpdate.state === "unknown" ? { next_action: { command: "context update --schema --format json" } } : {}) } } : {}),
     ...(status.documentSources.some(source => source.missing_resources) ? { missing_resources: status.documentSources
       .filter(source => source.missing_resources).map(source => ({ source_ref: `${source.type}:${source.name}`, ...source.missing_resources })) } : {}),
+    // Remote source modes say how each repository is read, so a served source is not cloned.
+    ...(status.sources.some(source => source.access) ? { source_access: status.sources.filter(source => source.access).map(source => ({
+      source_ref: `repo:${source.name}`, access: source.access, ...source.remote_access,
+      ...(source.access_reason ? { reason: source.access_reason } : {}),
+      ...(source.access_reason_code ? { reason_code: source.access_reason_code } : {}) })) } : {}),
+    ...(status.sources.some(waitsForAuthorization) ? { source_authorization: { reason: status.sources.find(waitsForAuthorization)!.access_reason,
+      next_action: SOURCEGRAPH_AUTHORIZATION_ACTION } } : {}),
     workflow: { status: status.workflow.status, revision: status.workflow.revision },
     next_route: await workflowRouteOutput(projectRoot, status.workflow.current),
     ...(maintenance.state.active || maintenance.state.pending.length ? { maintenance: {

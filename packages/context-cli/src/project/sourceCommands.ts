@@ -551,6 +551,21 @@ Resume performs registration only unless --configure is explicitly supplied.
       }), format);
     });
 
+  source.command("sourcegraph-auth")
+    .description("Exchange a one-time code from the Sourcegraph MCP tool authorize_cli for a temporary read-only token used by remote source reads")
+    .option("--code <code>", "one-time authorization code returned by authorize_cli")
+    .option("--host <url>", "API root returned by authorize_cli")
+    .option("--refused <code>", "record that authorize_cli refused with TEMPORARY_TOKEN_LIMIT, so commands stop asking for authorization")
+    .option("--format <format>", "output format: json", "json")
+    .action(async (options: { code?: string; host?: string; refused?: string; format: string }) => {
+      assertChoice(options.format, ["json"] as const, "--format");
+      const projectRoot = requireProjectRoot(process.cwd(), "source sourcegraph-auth");
+      const { authorizeSourcegraph } = await import("./sourcegraphAuthorization.js");
+      process.stdout.write(`${JSON.stringify(await authorizeSourcegraph(projectRoot, {
+        ...(options.code === undefined ? {} : { code: options.code }), ...(options.host === undefined ? {} : { host: options.host }),
+        ...(options.refused === undefined ? {} : { refused: options.refused }) }), null, 2)}\n`);
+    });
+
   source.command("restore")
     .description("Restore repository checkouts or a registered document snapshot from Git history")
     .requiredOption("--input <file>", "YAML/JSON recovery payload path, or - for stdin")

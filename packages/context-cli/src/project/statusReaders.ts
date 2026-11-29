@@ -22,6 +22,8 @@ import { larkSnapshotIdentityDiagnostic } from "./larkSourceIdentity.js";
 import { collectPackageFreshness, type PackageFreshness } from "./packageBuilder.js";
 import { documentSnapshotLookup } from "./documentBatchManifest.js";
 import { diagnoseRepoSources, listRepoSources, type RepoSourceRecord, type RepoSourceStatus } from "./repoSources.js";
+import { AUTHORIZATION_REQUIRED, repositoryAccess, sourceMode } from "./remoteSourceAccess.js";
+import { loadSourcesRegistry } from "@c4a/context";
 import { readProjectCloseStatus, type ProjectCloseStatus } from "./close.js";
 import type {
   DocumentSourceStatus,
@@ -127,6 +129,7 @@ export async function readSourceStatus(projectRoot: string): Promise<{
   try {
     sources = await listRepoSources(projectRoot);
     sourceStatuses = sources.length > 0 ? await diagnoseRepoSources({ projectRoot }) : [];
+    if (sourceStatuses.length && sourceMode() !== "local") sourceStatuses = await withSourceAccess(projectRoot, sourceStatuses);
   } catch (error) {
     diagnostics.push(errorMessage(error));
   }
@@ -148,6 +151,31 @@ export async function readSourceStatus(projectRoot: string): Promise<{
     documentSources,
     diagnostics,
   };
+}
+
+/** A source Sourcegraph serves needs no checkout for updates, revisions and verification,
+ * so its checkout diagnostics would only lead to an unnecessary clone. */
+async function withSourceAccess(projectRoot: string, statuses: RepoSourceStatus[]): Promise<RepoSourceStatus[]> {
+  const registry = await loadSourcesRegistry({ rootDir: projectRoot });
+  return Promise.all(statuses.map(async status => {
+    const entry = registry.repos.find(item => item.name === status.name || item.id === status.name);
+    if (!entry) return status;
+    const access = await repositoryAccess(projectRoot, `repo:${status.name}`, entry);
+    if (access.access === "remote") {
+      return { ...status, access: "remote" as const, remote_access: { site: access.site, repository: access.repository, commit: access.commit },
+        diagnostics: [`read from Sourcegraph ${access.site} (${access.repository} at ${access.commit}); updates, revisions and verification need no local checkout. `
+          + "Writing new pages or parsing code still needs one."],
+        agent_hints: status.agent_hints.filter(hint => !hint.startsWith("repo-local-checkout")) };
+    }
+    // Waiting for authorization is not a reason to clone: the step is reported once, at top level.
+    if (access.access === "skipped" && access.reason_code === AUTHORIZATION_REQUIRED) {
+      return { ...status, access: "skipped" as const, access_reason: access.reason, access_reason_code: access.reason_code,
+        diagnostics: ["waiting for Sourcegraph authorization (see source_authorization); a local checkout is needed only to write new pages or parse code."],
+        agent_hints: status.agent_hints.filter(hint => !hint.startsWith("repo-local-checkout")) };
+    }
+    return { ...status, access: access.access, ...(access.reason ? { access_reason: access.reason } : {}),
+      ...(access.access === "skipped" ? { access_reason_code: access.reason_code } : {}) };
+  }));
 }
 
 export async function readVerifyStatus(

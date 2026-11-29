@@ -224,6 +224,7 @@ export function registerDocumentRevisionCommand(program: Command): void {
     .option("--input <file>", "YAML/JSON scopes and optional change summary; - for stdin")
     .option("--pending", "process registered repository commits that moved past their processed versions")
     .option("--schema", "show the update input schema")
+    .option("--source-mode <mode>", "local | remote | auto: how repository sources are read (default CONTEXT_SOURCE_MODE, else local)")
     .option("--format <format>", "output format: json", "json")
     .action(async (options: { input?: string; pending?: boolean; schema?: boolean; format: string }) => {
       if (options.schema) {
@@ -256,6 +257,7 @@ export function registerDocumentRevisionCommand(program: Command): void {
     .option("--regenerate", "regenerate program blocks for an approved page, even at the same source version")
     .option("--timing <timing>", "after-batch or priority for approved pages; current Candidates are repaired in place", "after-batch")
     .option("--move-to <path>", "explicit new approved path in any supported collection; preserves page identity")
+    .option("--source-mode <mode>", "local | remote | auto: how repository sources are read (default CONTEXT_SOURCE_MODE, else local)")
     .option("--format <format>", "output format: json", "json")
     .action(async (target: string, options: Record<string, unknown>) => {
       if (options.format !== "json") {

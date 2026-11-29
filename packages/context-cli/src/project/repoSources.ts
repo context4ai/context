@@ -60,6 +60,12 @@ export interface RepoSourceStatus {
   ready: boolean;
   diagnostics: string[];
   agent_hints: string[];
+  /** Only when a remote source mode is selected: how this command reads the source.
+   * `ready` keeps describing the local checkout. */
+  access?: "local" | "remote" | "skipped";
+  remote_access?: { site: string; repository: string; commit: string };
+  access_reason?: string;
+  access_reason_code?: string;
 }
 
 export interface AddRepoSourceResult {

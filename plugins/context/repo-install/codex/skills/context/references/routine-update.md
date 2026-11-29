@@ -73,7 +73,11 @@ workspace targets or the delivery configuration.
    with [version alignment](version-alignment.md). Enter the workspace named by
    the host configuration before the entry, cloning it when the current
    directory does not have it; never initialize a new workspace for a routine
-   run, and report a missing or unconfigured workspace instead. Clone a missing
+   run, and report a missing or unconfigured workspace instead. Run every
+   Context command with the `CONTEXT_SOURCE_MODE` the host configuration sets
+   (`local` when unset). With `remote` or `auto`, a repository `context status`
+   reports as `access: remote` is read from Sourcegraph and needs no clone (the
+   knowledge-updates guide, "Update without cloning"). Clone any other missing
    registered repository (shallow or partial for large ones), then update the
    workspace branch from its remote. Never discard local work.
 2. **Resume first.** If `context status` shows an unfinished task, finish it (use
@@ -110,7 +114,9 @@ workspace targets or the delivery configuration.
    knowledge-updates guide, "Refresh several registered sources", step 4):
    1. Fetch and check out each of the batch's repositories at its new commit in
       a shallow or partial clone, keeping the processed commit available:
-      `--input` reads only what the checkout already has.
+      `--input` reads only what the checkout already has. Skip this for a
+      repository read from Sourcegraph; size its change with the Sourcegraph
+      diff instead.
    2. Move only the batch's registrations: rerun `context source add repo` with
       the registered namespace, `--module`, remote or local path and subpath,
       changing only `--ref <sha>`.
@@ -187,6 +193,8 @@ workspace targets or the delivery configuration.
 | CLI missing or below the host minimum | Install or upgrade once as the entry Skill describes |
 | Previous run left a task or PLAN | Resume it; never reset or plan again |
 | Repository or document unreadable | Record a gap, continue with the rest |
+| A command returns `next_action.mcp_tool: authorize_cli` | Call that Sourcegraph MCP tool with `client: "context"` once, run the returned `command` with its `code` and `host`, then rerun the command; on `TEMPORARY_TOKEN_LIMIT` run `context source sourcegraph-auth --refused TEMPORARY_TOKEN_LIMIT` and continue without remote reads |
+| The update lists `skipped_sources` | Those repositories keep their processed versions; report each reason and step, and continue with the rest |
 | Update stops because cited file contents are not downloaded (`source-content-missing`) | Make them available in the checkout in whatever way suits the environment, such as fetching, checking out the commit or cloning again, then rerun the update |
 | Review finds fixable problems | Fix the drafts and review again under delegation |
 | Remote moved during merge | Rebase; re-inspect against the remote commit and record the version again |

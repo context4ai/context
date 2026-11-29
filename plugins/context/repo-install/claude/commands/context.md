@@ -144,7 +144,7 @@ without the user's authorization.
 
 ### Check the CLI first
 
-This Skill ships with Context 0.7.106.
+This Skill ships with Context 0.7.107.
 
 When entering production in a workspace, align the CLI, this Skill and the
 workspace SDK once per session with [version alignment](../resources/context/version-alignment.md):
@@ -515,6 +515,16 @@ precheck. Only when the Context command reports a missing or incompatible CLI,
 follow its private-install recovery. Keep `CONTEXT_LARK_CLI_BIN` pointing to that
 private executable on subsequent Context commands that access Lark; do not
 upgrade or replace the host's global `lark-cli`.
+
+Repository sources are read from local checkouts unless `CONTEXT_SOURCE_MODE`
+(or `--source-mode`) is `remote` or `auto`; pass the mode the user or host
+configuration sets to every Context command. A source shown as `access: remote`
+needs no clone for updates, revisions or verification: read its code through
+the Sourcegraph MCP tools at the registered commit. When a command returns
+`next_action.mcp_tool: authorize_cli`, call that tool with `client: "context"`
+once and run the returned `command` with its `code` and `host`; never print the
+token. New pages and code parsing still need a local checkout. The
+knowledge-updates guide, "Update without cloning", has the details.
 
 ### Continue
 

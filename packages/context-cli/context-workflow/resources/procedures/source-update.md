@@ -29,6 +29,12 @@ with an `instruction` when an addition or shared change affects it. When the
 pages you revise are written by other Agents, give each writer its page's
 `changed_references` entries and their evidence.
 
+When the update's `source_access` marks a repository `remote`, its citations,
+evidence and `uncited_changes` were read from Sourcegraph at the registered
+commit and match a local checkout. Inspect its change with the Sourcegraph diff
+and read its code through the Sourcegraph MCP tools at that commit instead of
+cloning it; a new page from it still needs a local checkout.
+
 Follow each changed reference's `evidence_ref` into the JSON array in
 `reference_evidence_file` (`reference_evidence_count` entries) for
 digest-verified historical text and the current excerpt. Read only the entries

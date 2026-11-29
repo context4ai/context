@@ -1,4 +1,5 @@
 import { SourceReadError } from "./gitObjectReader.js";
+import { sourceMode } from "./remoteSourceAccess.js";
 import { createHash } from "node:crypto";
 import { type ArticleSourceReference, type ArticleStructureEntry, type ProcessedScope } from "@c4a/context";
 import { registeredArticleSourceReader } from "./articleSourceReader.js";
@@ -38,7 +39,8 @@ export async function inspectSettledReferences(root: string, articles: readonly 
         } catch (error) {
           if (!options.advisory || !(error instanceof SourceReadError)) throw error;
           observations.push({ state: "unavailable", reference, path: article.path, section_id: section.id,
-            reason: `${error.message} No citation state was determined. Run context source recovery-plan --format json.` });
+            reason: sourceMode() === "local" ? `${error.message} No citation state was determined. Run context source recovery-plan --format json.`
+              : error.message });
           return reference;
         }
       })),
