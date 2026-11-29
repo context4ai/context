@@ -15,4 +15,6 @@ export interface ProjectVerifyResult {
   ok: boolean;
   evidenceStatus: "pass" | "pass-with-unverifiable-evidence" | "fail";
   issues: ProjectVerifyIssue[];
+  /** Remote source modes only: how each cited repository was read. */
+  sourceAccess?: Array<{ source_ref: string; access: string; site?: string; repository?: string; commit?: string; reason_code?: string; reason?: string }>;
 }

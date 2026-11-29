@@ -84,6 +84,7 @@ export const COMMAND_MATRIX: readonly CommandMatrixEntry[] = [
   { command: "source add repo", view: "production-semantic", handles: ["source_name", "local_checkout", "git_ref"], notes: "Registers a repo source without mutating external repositories." },
   { command: "source ensure", view: "production-semantic", handles: ["source_name", "source_status", "git_ref"], notes: "Validates repo source readiness and returns agent hints instead of changing git state." },
   { command: "source recovery-plan", view: "production-semantic", handles: ["source_name", "local_checkout", "git_ref", "next_command"], notes: "Groups missing logical repo modules into physical checkout recovery decisions without scanning or cloning." },
+  { command: "source sourcegraph-auth", view: "production-semantic", handles: ["authorization_code", "site_url"], notes: "Exchanges an MCP authorize_cli code for a temporary read-only Sourcegraph token kept in the workspace runtime directory; never prints it." },
   { command: "source restore", view: "production-semantic", handles: ["source_name", "local_checkout", "git_ref", "input_payload"], notes: "Restores registered repo sources from explicit local-path or clone decisions and rematerializes module links." },
   { command: "source list", view: "production-semantic", handles: ["source_name", "source_status"], notes: "Lists source registry metadata." },
   { command: "source get", view: "production-semantic", handles: ["source_name"], notes: "Shows one source registry entry." },

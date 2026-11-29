@@ -12,6 +12,7 @@ import { parseFrontmatterLoose, validateApprovedMarkdown } from "./verifyFrontma
 import type { ProjectVerifyIssue, ProjectVerifyResult } from "./verifyTypes.js";
 import { findContextProjectRoot } from "./workspace.js";
 import { knowledgeAssetReferences, unprojectedSourceAssetLinks } from "./knowledgeAssets.js";
+import { recordedSourceAccess, sourceMode } from "./remoteSourceAccess.js";
 import {
   groupProjectVerifyIssues,
   pagedProjectVerifyIssues,
@@ -168,10 +169,12 @@ export async function verifyProjectWorkspace(
     issues.push(...await approvedKnowledgeDependencyWarnings(projectRoot, options.approvedStructureOverride));
   }
 
+  const sourceAccess = sourceMode() === "local" ? [] : recordedSourceAccess();
   return {
     ok: issues.every((issue) => issue.severity !== "error"),
     evidenceStatus: evidenceStatusForIssues(issues),
     issues,
+    ...(sourceAccess.length ? { sourceAccess } : {}),
   };
 }
 
@@ -198,15 +201,20 @@ function formatProjectVerifyResult(
           diagnostics: {
             command: "context verify --view diagnostics --page-size 25 --format json",
           },
+          ...(result.sourceAccess ? { source_access: result.sourceAccess } : {}),
         }
-      : { ok: result.ok, evidence_status: result.evidenceStatus, summary: { errors, warnings }, issues: result.issues }, null, 2)}\n`;
+      : { ok: result.ok, evidence_status: result.evidenceStatus, summary: { errors, warnings }, issues: result.issues,
+        ...(result.sourceAccess ? { source_access: result.sourceAccess } : {}) }, null, 2)}\n`;
   }
+  const accessLines = (result.sourceAccess ?? []).map(item => `[source] ${item.source_ref}: ${item.access}`
+    + `${item.site ? ` (${item.site}, ${item.repository} at ${item.commit})` : ""}${item.reason ? `: ${item.reason}` : ""}`);
   if (result.issues.length === 0) {
     return formatFeedback({
       symbol: "✓",
       action: "verified",
       subject: "context project",
       headline: `no issues (evidence_status=${result.evidenceStatus})`,
+      ...(accessLines.length ? { body: accessLines } : {}),
     });
   }
   return formatFeedback({
@@ -214,9 +222,9 @@ function formatProjectVerifyResult(
     action: "verified",
     subject: "context project",
     headline: `${result.issues.length} issue(s) (${errors} error, ${warnings} warning, evidence_status=${result.evidenceStatus})`,
-    body: result.issues.map((issue) =>
+    body: [...accessLines, ...result.issues.map((issue) =>
       `[${issue.severity}] ${issue.code}${issue.path ? ` path=${issue.path}` : ""}${issue.line ? ` line=${issue.line}` : ""}: ${issue.message}`
-    ),
+    )],
   });
 }
 

@@ -19,7 +19,7 @@ async function projectStatusSummary(status: ProjectStatus, projectRoot: string):
   const maintenance = await observeKnowledgeMaintenance(projectRoot);
   const complete = status.workflow.status === "complete";
   const requestedSourceKeys = [
-    ...status.sources.filter((source) => !source.ready).map((source) => `repo:${source.name}`),
+    ...status.sources.filter((source) => !source.ready && source.access !== "remote").map((source) => `repo:${source.name}`),
     ...status.documentSources
       .filter((source) => !source.snapshotReady)
       .map((source) => `${source.type}:${source.name}`),
@@ -46,6 +46,11 @@ async function projectStatusSummary(status: ProjectStatus, projectRoot: string):
       ...(status.sourceUpdate.state === "unknown" ? { next_action: { command: "context update --schema --format json" } } : {}) } } : {}),
     ...(status.documentSources.some(source => source.missing_resources) ? { missing_resources: status.documentSources
       .filter(source => source.missing_resources).map(source => ({ source_ref: `${source.type}:${source.name}`, ...source.missing_resources })) } : {}),
+    // Remote source modes say how each repository is read, so a served source is not cloned.
+    ...(status.sources.some(source => source.access) ? { source_access: status.sources.filter(source => source.access).map(source => ({
+      source_ref: `repo:${source.name}`, access: source.access, ...source.remote_access,
+      ...(source.access_reason ? { reason: source.access_reason } : {}),
+      ...(source.access_next_action ? { next_action: source.access_next_action } : {}) })) } : {}),
     workflow: { status: status.workflow.status, revision: status.workflow.revision },
     next_route: await workflowRouteOutput(projectRoot, status.workflow.current),
     ...(maintenance.state.active || maintenance.state.pending.length ? { maintenance: {

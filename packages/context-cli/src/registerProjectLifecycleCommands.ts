@@ -102,6 +102,7 @@ export function registerProjectStatusCommand(program: Command): void {
     .description("Print workspace overview and suggested next actions")
     .option("--format <format>", "output format: table | json", "table")
     .option("--view <view>", "output view: summary | full (full expands phases and sources)", "summary")
+    .option("--source-mode <mode>", "local | remote | auto: how repository sources are read (default CONTEXT_SOURCE_MODE, else local)")
     .option("--managed", "use explicit current-conversation managed approval for this status loop")
     .option("--resource-receipts <json-or-@file>", "current-conversation Agent Graph resource read receipts")
     .addOption(
@@ -205,6 +206,7 @@ export function registerProjectVerifyCommand(program: Command): void {
     .option("--view <view>", "read a verification view: diagnostics")
     .option("--page-size <n>", "with --view diagnostics, limit returned issues")
     .option("--page-token <token>", "with --view diagnostics, continue pagination")
+    .option("--source-mode <mode>", "local | remote | auto: how repository sources are read (default CONTEXT_SOURCE_MODE, else local)")
     .action(async (options: Record<string, unknown>) => {
       if (options.format !== "table" && options.format !== "json") {
         throw new ContextError(ExitCode.UserError, "--format must be table or json", {

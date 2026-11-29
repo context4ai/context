@@ -29,6 +29,8 @@ import { uncitedRepositoryChanges, type UncitedChanges } from "./uncitedReposito
 import { collectReferenceEvidence, referenceEvidenceKey, type ReferenceEvidence } from "./articleReferenceObservation.js";
 import { fetchSourceCommits } from "./articleSourceReader.js";
 import { prepareRepositoryContents, type RepositoryContentPreparation } from "./repoContentPrefetch.js";
+import { recordedSourceAccess, repositoryAccess, sourceMode } from "./remoteSourceAccess.js";
+import { loadSourcesRegistry } from "@c4a/context";
 
 export const knowledgeUpdateInputSchema = z.object({
   scopes: z.array(z.object({ requirement_ref: z.string().min(1), source_ref: z.string().min(1),
@@ -104,6 +106,27 @@ function stopOnUnreadableSources(unresolved: Awaited<ReturnType<typeof inspectSe
   }
 }
 
+type SkippedSource = { source_ref: string; reason_code: string; reason: string; next_action?: Readonly<Record<string, unknown>> };
+/** Remote source modes decide each scope's repository once; `pending` may prepare its commit on Sourcegraph. */
+async function decideUpdateSourceAccess(projectRoot: string, scopes: ReadonlyArray<{ source_ref: string }>, pending: boolean) {
+  const skipped: SkippedSource[] = [];
+  const remoteSources = new Set<string>();
+  // Command output names how each repository was read, and what was left out.
+  const report = () => sourceMode() === "local" ? {} : { source_access: recordedSourceAccess(), ...(skipped.length ? { skipped_sources: skipped } : {}) };
+  if (sourceMode() === "local") return { skipped, remoteSources, report };
+  const sources = await loadSourcesRegistry({ rootDir: projectRoot });
+  for (const sourceRef of new Set(scopes.map(scope => scope.source_ref).filter(source => source.startsWith("repo:")))) {
+    const name = sourceRef.slice("repo:".length);
+    const entry = sources.repos.find(item => item.id === name || item.name === name);
+    if (!entry) continue;
+    const access = await repositoryAccess(projectRoot, sourceRef, entry, pending ? { prepare: {} } : {});
+    if (access.access === "remote") remoteSources.add(sourceRef);
+    if (access.access === "skipped") skipped.push({ source_ref: sourceRef, reason_code: access.reason_code, reason: access.reason,
+      ...(access.next_action ? { next_action: access.next_action } : {}) });
+  }
+  return { skipped, remoteSources, report };
+}
+
 /** `pending` processes registered repository commits that moved past their
  * processed versions. Only pages with changed or unconfirmed citations become
  * candidates; the scope decision (additions, shared dependencies) is still
@@ -126,6 +149,14 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
       pendingIssues = pending.issues;
       input = { scopes: pending.scopes };
     } else input = knowledgeUpdateInputSchema.parse(value);
+    // Remote source modes decide each repository once, before any read. A repository
+    // Sourcegraph cannot serve in remote mode is left out and keeps its processed version.
+    const { skipped, remoteSources, report } = await decideUpdateSourceAccess(projectRoot, input.scopes, options.pending === true);
+    input = { ...input, scopes: input.scopes.filter(scope => !skipped.some(item => item.source_ref === scope.source_ref)) };
+    if (!input.scopes.length) {
+      const authorization = skipped.find(item => item.next_action)?.next_action;
+      return { outcome: "sources-skipped" as const, ...report(), next_action: authorization ?? { command: "context status --format json" } };
+    }
     await beginFormatOnlyUpdate(projectRoot);
     const versions = new Map<string, Promise<string>>();
     const scopes = await captureProcessedScopes(projectRoot, await Promise.all(input.scopes.map(async (scope) => {
@@ -156,17 +187,19 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
     const network = options.pending === true;
     let prepared: Awaited<ReturnType<typeof prepareRepositoryContents>> = [];
     let fetchFailures = new Map<string, string>();
+    // Sourcegraph serves remote sources; only checkouts are fetched and filled.
+    const localRepoScopes = repoScopes.filter(source => !remoteSources.has(source));
     if (network) {
-      fetchFailures = await fetchSourceCommits(projectRoot, [...repoScopes.map(source_ref => ({ source_ref })),
-        ...comparisons.map(item => ({ source_ref: item.source_ref, commit: item.from }))]);
-      prepared = await prepareRepositoryContents(projectRoot, repoScopes.map(source => ({ source_ref: source, paths: citedPaths(source, cited) })));
+      fetchFailures = await fetchSourceCommits(projectRoot, [...localRepoScopes.map(source_ref => ({ source_ref })),
+        ...comparisons.filter(item => !remoteSources.has(item.source_ref)).map(item => ({ source_ref: item.source_ref, commit: item.from }))]);
+      prepared = await prepareRepositoryContents(projectRoot, localRepoScopes.map(source => ({ source_ref: source, paths: citedPaths(source, cited) })));
     }
     const inspected = await inspectSettledReferences(projectRoot, cited, scopes.map(scope => scope.source_ref), settled);
     stopOnUnreadableSources(inspected.unresolved, prepared, network, fetchFailures,
       new Map(scopes.map(scope => [scope.source_ref, scope.processed_version])));
     // History is optional evidence: prepare old contents only for citations that need it,
     // and continue without it when it cannot be downloaded.
-    if (network) await prepareRepositoryContents(projectRoot, repoScopes.flatMap(source => {
+    if (network) await prepareRepositoryContents(projectRoot, localRepoScopes.flatMap(source => {
       const scope = scopes.find(item => item.source_ref === source);
       const previous = scope ? processedVersionForScope(settled, scope) : undefined;
       const paths = [...new Set(inspected.unresolved.filter(item => item.reference.source_ref === source && item.state !== "unavailable")
@@ -230,6 +263,7 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
     await atomicWriteFile(join(projectRoot, await revisionStoragePath(projectRoot)), `${JSON.stringify(request)}\n`);
     markSubmissionState("committed");
     return { outcome: "update-prepared", revision: request.revision, ...(pendingIssues.length ? { diagnostics: pendingIssues } : {}),
+      ...report(),
       next_action: { command: "context status --format json" } };
   });
 }

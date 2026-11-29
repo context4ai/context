@@ -8,6 +8,7 @@ import { loadSourcesRegistry, type SourcesRegistry } from "@c4a/context";
 import { parseDocumentSnapshotForSource } from "./documentBatchManifest.js";
 import { repoContentReferenceReader } from "./repoContentEvidence.js";
 import { commandGitObjectReader, SourceReadError, SourceUnavailableError } from "./gitObjectReader.js";
+import { repositoryAccess, type RemoteRepository } from "./remoteSourceAccess.js";
 
 const execute = promisify(execFile);
 
@@ -59,6 +60,8 @@ export async function fetchSourceCommits(projectRoot: string, requests: Readonly
     const entry = registry.repos.find(item => item.id === name || item.name === name);
     const commit = request.commit ?? entry?.ref;
     if (!entry || !commit || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(commit)) continue;
+    // Sourcegraph serves a remote source's commits; its checkout, if any, is not used.
+    if ((await repositoryAccess(workspace, request.source_ref, entry)).access !== "local") continue;
     const root = await realpath(resolve(workspace, entry.materializedAt)).catch(() => undefined);
     if (root) await available(root, commit);
   }
@@ -70,7 +73,7 @@ export async function fetchSourceCommits(projectRoot: string, requests: Readonly
 export async function registeredRepoHistoryReader(projectRoot: string) {
   const workspace = await realpath(projectRoot);
   const registry = await loadSourcesRegistry({ rootDir: projectRoot });
-  const roots = new Map<string, Promise<string>>();
+  const roots = new Map<string, Promise<string | RemoteRepository>>();
   const fetched = new Map<string, Promise<boolean>>();
   const reads = new Map<string, Promise<string>>();
   const objects = commandGitObjectReader();
@@ -88,13 +91,20 @@ export async function registeredRepoHistoryReader(projectRoot: string) {
       const entry = registry.repos.find(item => item.id === name || item.name === name);
       if (!entry) throw new TypeError(`Source is not a registered repository: ${sourceRef}`);
       // Repository reads are Git objects of a fixed commit; the checkout may live anywhere.
-      root = realpath(resolve(workspace, entry.materializedAt));
+      root = repositoryAccess(workspace, sourceRef, entry).then(async (access): Promise<string | RemoteRepository> => {
+        if (access.access === "remote") return access.reader;
+        if (access.access === "skipped") throw new SourceReadError(access.reason, undefined, access.next_action);
+        return realpath(resolve(workspace, entry.materializedAt));
+      });
       roots.set(sourceRef, root);
     }
     const directory = await root;
-    const key = JSON.stringify([directory, commit, path]);
+    const key = JSON.stringify([typeof directory === "string" ? directory : sourceRef, commit, path]);
     let read = reads.get(key);
-    if (!read) { read = readAt(directory, path, commit); reads.set(key, read); }
+    if (!read) {
+      read = typeof directory === "string" ? readAt(directory, path, commit) : directory.read(commit, path).then(decodeSource);
+      reads.set(key, read);
+    }
     return read;
   };
 }
@@ -110,7 +120,8 @@ function decodeSource(bytes: Uint8Array): string {
 /** An observation shares reads, manifest parsing and one object pipe per repo.
  * Repository citations always read the registered commit, never mutable files. */
 /** Only a source update may fetch a registered commit; status, verification and
- * production reads never touch the network or the source checkout. */
+ * production reads never touch the network or the source checkout, unless the source
+ * mode reads the repository's registered commit from Sourcegraph instead. */
 export async function registeredArticleSourceReader(projectRoot: string) {
   let repoContentRead: ReturnType<typeof repoContentReferenceReader> | undefined;
   const workspace = await realpath(projectRoot);
@@ -126,7 +137,7 @@ export async function registeredArticleSourceReader(projectRoot: string) {
       sources.set(`${kind}:${entry.name}`, { kind, entry });
     }
   }
-  type Descriptor = { root: string; files?: Map<string, string>; commit?: string; incomplete?: boolean };
+  type Descriptor = { root: string; files?: Map<string, string>; commit?: string; incomplete?: boolean; remote?: RemoteRepository };
   const descriptors = new Map<string, Promise<Descriptor>>();
   const manifests = new Map<string, Promise<unknown>>();
   const texts = new Map<string, Promise<{ text: string; digest: string; expected: string | undefined }>>();
@@ -135,6 +146,12 @@ export async function registeredArticleSourceReader(projectRoot: string) {
     if (!source) throw new SourceUnavailableError(`Source is no longer registered: ${sourceRef}`, "source-unregistered");
     const { kind, entry } = source;
     const managed = kind === "note" || kind === "sessions";
+    if (kind === "repo" && "ref" in entry && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(entry.ref)) {
+      const access = await repositoryAccess(workspace, sourceRef, entry);
+      if (access.access === "skipped") throw new SourceReadError(`${access.reason} No citation state was determined.`, undefined, access.next_action);
+      // Paths are still checked against a stand-in root, exactly like a checkout's.
+      if (access.access === "remote") return { root: "/remote-source", commit: access.commit, remote: access.reader };
+    }
     const root = await realpath(resolve(workspace, managed ? dirname(entry.materializedAt) : entry.materializedAt)).catch(error => {
       if (kind === "repo") throw new SourceReadError(`The registered source checkout of ${sourceRef} is not accessible. Restore the source before checking citations.`, "context source recovery-plan --format json");
       throw error;
@@ -180,7 +197,7 @@ export async function registeredArticleSourceReader(projectRoot: string) {
     if (!pending) {
       pending = (async () => {
         try {
-          const { root, files, commit } = await scope(sourceRef);
+          const { root, files, commit, remote } = await scope(sourceRef);
           if (files && !files.has(path)) {
             const owned = [...files.keys()];
             throw new SourceUnavailableError(`Source path ${path} is not owned by the registered document ${sourceRef}; cite one of its files: `
@@ -189,7 +206,8 @@ export async function registeredArticleSourceReader(projectRoot: string) {
           const lexical = resolve(root, path);
           inside(root, lexical);
           let bytes: Uint8Array;
-          if (commit) bytes = await objects.read(root, commit, path);
+          if (remote) bytes = await remote.read(commit!, path);
+          else if (commit) bytes = await objects.read(root, commit, path);
           else {
             const actual = await realpath(lexical);
             inside(root, actual);

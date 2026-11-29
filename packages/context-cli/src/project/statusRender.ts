@@ -4,7 +4,7 @@ import { repoContentLinksNeedRepair } from "./repoContentLinks.js";
 
 export function formatProjectStatus(status: ProjectStatus, options: { full?: boolean } = {}): string {
   const repoSourceLines = status.sources.filter(source => options.full || !source.ready || source.diagnostics.length > 0).map((source) =>
-      `source ${source.name}: ${source.ready ? "ready" : "not-ready"} ` +
+      `source ${source.name}: ${source.ready ? "ready" : "not-ready"}${source.access && source.access !== "local" ? `, access=${source.access}` : ""} ` +
       `(local=${source.local ?? "-"}, ref=${source.ref}, materialized=${source.materialized ? "yes" : "no"})`
     );
   const documentSourceLines = status.documentSources.filter(source => options.full || !source.snapshotReady || source.diagnostics.length > 0 || source.missing_resources).map((source) =>

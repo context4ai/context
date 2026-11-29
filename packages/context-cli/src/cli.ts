@@ -39,6 +39,7 @@ import {
 } from "./project/workflow/workflowCommandOptions.js";
 import { withDebugCliInvocation } from "./project/debugTrace.js";
 import { withCommandReadCache } from "./project/commandReadCache.js";
+import { applySourceModeOption } from "./project/remoteSourceAccess.js";
 import { withContextRuntimeEventDelivery } from "./runtimeEvents.js";
 import {
   registerProjectCloseAndBuildCommands,
@@ -184,9 +185,11 @@ export function createCliProgram(): Command {
     .addOption(
       new Option("--workflow-resource-receipts <json-or-@file>")
         .hideHelp(),
-    );
-  program.hook("preAction", async (rootCommand) => {
+    )
+    .option("--source-mode <mode>", "read repository sources from local checkouts (default), Sourcegraph (remote), or Sourcegraph with checkout fallback (auto); overrides CONTEXT_SOURCE_MODE");
+  program.hook("preAction", async (rootCommand, actionCommand) => {
     const options = rootCommand.opts() as Record<string, unknown>;
+    applySourceModeOption((actionCommand.opts() as Record<string, unknown>).sourceMode ?? options.sourceMode);
     const rootAuthorities = workflowAuthorities(options.workflowAuthority);
     if (options.workflowManaged === true || rootAuthorities.length > 0) {
       failureExecution = { managed: options.workflowManaged === true, authorities: rootAuthorities };

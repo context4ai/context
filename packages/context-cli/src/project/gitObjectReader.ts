@@ -11,9 +11,9 @@ export class SourceUnavailableError extends ContextError {
   }
 }
 export class SourceReadError extends ContextError {
-  constructor(message: string, recoveryCommand = "context status --format json") {
+  constructor(message: string, recoveryCommand = "context status --format json", nextAction?: Readonly<Record<string, unknown>>) {
     super(ExitCode.ExternalToolError, message, { category: ErrorCategory.ExternalToolFailed,
-      reason_code: "source-read-failed", next_action: { command: recoveryCommand } });
+      reason_code: "source-read-failed", next_action: nextAction ?? { command: recoveryCommand } });
   }
 }
 

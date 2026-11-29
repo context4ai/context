@@ -1,5 +1,6 @@
 import type { ArticleSourceReference } from "@c4a/context";
 import { SourceReadError } from "./gitObjectReader.js";
+import { sourceMode } from "./remoteSourceAccess.js";
 import { registeredArticleSourceReader } from "./articleSourceReader.js";
 import { createArticleReferenceObserver, LOCAL_SOURCE_REASONS } from "./articleReferenceObservation.js";
 import { readKnowledgeStructure } from "./packageBuildInventory.js";
@@ -38,7 +39,17 @@ async function classifyCitation(sectionId: string, reference: ArticleSourceRefer
       text: `${where} L${reference.locator.start_line}–L${reference.locator.end_line} (${result.state}${result.reason ? `, ${result.reason}` : ""})` };
   } catch (error) {
     if (!(error instanceof SourceReadError)) throw error;
-    return { kind: "unchecked", reason: error.message };
+    const authorize = (error.detail?.next_action as { mcp_tool?: unknown } | undefined)?.mcp_tool === "authorize_cli";
+    return { kind: "unchecked", reason: authorize ? `${error.message} Call the Sourcegraph MCP tool authorize_cli (client "context"), `
+      + "then run context source sourcegraph-auth --code <code> --host <host> --format json." : error.message };
+  }
+}
+
+/** Citations are classified one by one; starting remote reads together lets them share batches. */
+function prefetchRepositoryCitations(read: (sourceRef: string, path: string, captured: boolean) => Promise<string>,
+  articles: ReadonlyArray<{ sections: ReadonlyArray<{ references: readonly ArticleSourceReference[] }> }>): void {
+  for (const reference of articles.flatMap(article => article.sections.flatMap(section => section.references))) {
+    if (reference.source_ref.startsWith("repo:")) void read(reference.source_ref, reference.locator.path, true).catch(() => undefined);
   }
 }
 
@@ -54,6 +65,7 @@ export async function approvedKnowledgeDependencyWarnings(
   if (!articles.some(article => article.sections.some(section => section.references.length))) return [];
   const read = await registeredArticleSourceReader(projectRoot);
   const observe = createArticleReferenceObserver(read);
+  if (sourceMode() !== "local") prefetchRepositoryCitations(read, articles);
   const issues: ProjectVerifyIssue[] = [];
   let repoImpact: ReturnType<typeof repoContentImpactReader> | undefined;
   let pending: Promise<PendingSourceScope[]> | undefined;
@@ -99,8 +111,9 @@ export async function approvedKnowledgeDependencyWarnings(
     const shown = entry.pages.slice(0, 5).join(", ") + (entry.pages.length > 5 ? `, and ${entry.pages.length - 5} more` : "");
     issues.push({ severity: "warning", code: "source-read-failed", path: entry.pages[0]!, source_keys: [source],
       message: `${entry.reason} ${entry.citations} citation(s) in ${entry.pages.length} page(s) were not checked (${shown}). ` +
-        "This is not a citation change. Restore a missing checkout with context source recovery-plan --format json; " +
-        "context update --pending downloads missing commits and contents. Then retry verification." });
+        (sourceMode() === "local" ? "This is not a citation change. Restore a missing checkout with context source recovery-plan --format json; " +
+        "context update --pending downloads missing commits and contents. Then retry verification."
+          : "This is not a citation change. Resolve the Sourcegraph access reported above, or restore a local checkout, then retry verification.") });
   }
   return issues;
 }
