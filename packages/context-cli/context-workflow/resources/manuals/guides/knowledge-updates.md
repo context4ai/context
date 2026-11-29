@@ -515,6 +515,75 @@ source-update decision, then leave `new_topics` empty, say in `scope_summary`
 which uncited additions were left out, and put the rule into each revised
 page's `instruction` so the writing step follows it.
 
+## Update without cloning: read repositories through Sourcegraph
+
+When a registered repository is also registered on a Sourcegraph site, Context
+can read it over HTTP instead of from a checkout. Updates (`context update
+--input` and `--pending`), revisions, submission checks, `verify` and `status`
+then need no clone. The result is byte for byte the same: Context reads the raw
+blob at the registered commit, checks it against its Git object id, and compares
+commits with a names-only diff, so citations, `changed_references`, evidence
+and `uncited_changes` match a local checkout. Writing new pages and parsing code
+still need a local checkout, and so do `context source restore` and `ensure`.
+
+Choose the mode with `CONTEXT_SOURCE_MODE` or `--source-mode` (the option wins):
+
+| Mode | Behavior |
+| --- | --- |
+| `local` (default) | Checkouts only, exactly as before; Context sends no Sourcegraph request even when a site or token is configured. |
+| `remote` | Every repository source is read from Sourcegraph. A repository it cannot serve is skipped: the update leaves that scope out (its processed version does not move), lists it in `skipped_sources` with the reason and the next step, and continues with the other scopes. |
+| `auto` | Sourcegraph first, per repository; one it cannot serve uses its local checkout, restored as usual when missing. |
+
+Sourcegraph can serve a repository when the site declares the remote-read
+operations, the registered `git.remote` names the same code host and repository
+as the Sourcegraph registration, one registered path group contains the whole
+`subpath`, and the registered commit is readable. Commands that read remotely
+say so: `context update` and `verify --format json` return `source_access`
+(each repository's `access`, site, repository and commit, or the reason it was
+skipped or read locally), and in `status` each such source has `access: remote`
+instead of checkout advice. `ready` keeps describing the local checkout.
+
+**Authorization.** The Sourcegraph MCP server the Agent already uses is the only
+configuration needed. When a command needs a token and has none, it returns a
+`next_action` with `mcp_tool: authorize_cli`: call that MCP tool once with
+`client: "context"`, then run
+
+```bash
+context source sourcegraph-auth --code <code> --host <host> --format json
+```
+
+with the returned one-time `code` and `host` (the site's API root). The CLI
+exchanges the code for a temporary read-only token, keeps it in
+`.tmp/context-runtime/sourcegraph/token.json` (mode 600, never committed) and
+reuses it for later commands in this workspace. Authorize again only when a
+command asks for it again: after the token expired unused, was revoked, or
+reached its maximum lifetime. Never print, copy or log the token. If
+`authorize_cli` answers `TEMPORARY_TOKEN_LIMIT`, do not retry; run `context
+source sourcegraph-auth --refused TEMPORARY_TOKEN_LIMIT --format json`, after
+which remote mode skips repository sources and auto mode reads checkouts until
+earlier temporary tokens expire or are revoked in the Sourcegraph user
+settings. On a development machine or in CI, `SOURCEGRAPH_URL` and
+`SOURCEGRAPH_API_TOKEN` take precedence and need no authorization; Sourcegraph
+CLI login configuration is not read.
+
+**Versions.** Only the registered commit decides whether a repository can be
+read. When it is not readable yet, `status`, `verify`, revisions and an explicit
+`update --input` report it and change nothing; `context update --pending` asks
+Sourcegraph to prepare its content (when the site allows), waits a bounded time
+and otherwise reports the job and the next step. Rate limits and full quotas
+are reported, never retried in a loop. When only the processed commit is no
+longer readable, the update still runs: history evidence is `unavailable` and
+`uncited_changes` reports the comparison as unknown, as with a shallow checkout.
+A site that cannot list directories still groups uncited changes but marks no
+`new_directory`, and says so in the entry's `note`.
+
+**Reading for writing.** For a source the CLI reads from Sourcegraph, size the
+change with the Sourcegraph diff of the processed and registered commits, and
+read or search code through the Sourcegraph MCP tools pinned to the registered
+full commit; do not clone it for the update. A source read locally, a new page
+and code parsing follow the checkout steps above. A read failure in remote mode
+is never a citation change: `verify` reports those citations as not checked.
+
 ## Versioned external content and archived collections
 
 Published content that another team versions, such as a documentation

@@ -511,6 +511,16 @@ follow its private-install recovery. Keep `CONTEXT_LARK_CLI_BIN` pointing to tha
 private executable on subsequent Context commands that access Lark; do not
 upgrade or replace the host's global `lark-cli`.
 
+Repository sources are read from local checkouts unless `CONTEXT_SOURCE_MODE`
+(or `--source-mode`) is `remote` or `auto`; pass the mode the user or host
+configuration sets to every Context command. A source shown as `access: remote`
+needs no clone for updates, revisions or verification: read its code through
+the Sourcegraph MCP tools at the registered commit. When a command returns
+`next_action.mcp_tool: authorize_cli`, call that tool with `client: "context"`
+once and run the returned `command` with its `code` and `host`; never print the
+token. New pages and code parsing still need a local checkout. The
+knowledge-updates guide, "Update without cloning", has the details.
+
 ### Continue
 
 Use `next_route.inline` as the complete Route when present. Read
