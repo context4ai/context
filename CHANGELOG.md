@@ -2,7 +2,7 @@
 
 All notable changes to Context are documented here.
 
-## Unreleased
+## 0.7.109 - 2026-11-30
 
 - The review report guidance (`open_next` and the knowledge-review procedure) allows a read-only local HTTP server for the report directory when the host can open only HTTP addresses; a host that can open files still opens the report file directly.
 - When a task completes, its review reports are moved to `.tmp/context-runtime/review-archive/<completion time>/` instead of being deleted; the five newest archives are kept.
