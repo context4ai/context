@@ -501,7 +501,10 @@ first and update them in batches, so each review covers related pages:
    batch is reviewed, closed and built as usual, but the Route does not ask for
    a workspace version, so the next batch can start right after the build.
    Leave it out of the last batch; its Route records the one version (and
-   changelog entry) of the whole refresh. When earlier batches were already
+   changelog entry) of the whole refresh. A standalone revision between batches
+   also leaves its version to the last batch; `context status` shows
+   `version_deferred` meanwhile, and an update without `more_batches` or
+   `context version record` ends the deferral. When earlier batches were already
    committed and the workspace has no `v<version>` tag (for example a
    workspace inside a larger repository), the default comparison base is
    `HEAD` and would list only the last batch: run `context version inspect

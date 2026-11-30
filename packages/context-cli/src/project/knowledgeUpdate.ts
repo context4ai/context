@@ -29,6 +29,7 @@ import { uncitedRepositoryChanges, type UncitedChanges } from "./uncitedReposito
 import { collectReferenceEvidence, referenceEvidenceKey, type ReferenceEvidence } from "./articleReferenceObservation.js";
 import { fetchSourceCommits } from "./articleSourceReader.js";
 import { prepareRepositoryContents, type RepositoryContentPreparation } from "./repoContentPrefetch.js";
+import { setVersionDeferral } from "./versionDeferral.js";
 import { recordedSourceAccess, recordedSourceAuthorization, repositoryAccess, sourceMode } from "./remoteSourceAccess.js";
 import { loadSourcesRegistry } from "@c4a/context";
 
@@ -155,6 +156,8 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
       pendingIssues = pending.issues;
       input = { scopes: pending.scopes };
     } else input = knowledgeUpdateInputSchema.parse(value);
+    // Until the last batch of a refresh, every revision leaves the version to it.
+    await setVersionDeferral(projectRoot, input.more_batches === true);
     // Remote source modes decide each repository once, before any read. A repository
     // Sourcegraph cannot serve in remote mode is left out and keeps its processed version.
     const { skipped, remoteSources, report } = await decideUpdateSourceAccess(projectRoot, input.scopes, options.pending === true);

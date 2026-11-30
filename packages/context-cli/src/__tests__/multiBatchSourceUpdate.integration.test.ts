@@ -8,12 +8,14 @@ import { DOCUMENT_REVISION_SOURCE_REF } from "./projectDocumentRevisionV074.fixt
 import { completeCurrentIndexerAction } from "./knowledgeMapReview.fixture.js";
 import { approveCandidates } from "./projectDocumentRevisionStages.fixture.js";
 import { beginKnowledgeUpdate } from "../project/knowledgeUpdate.js";
-import { completeApprovedRevision, readApprovedRevision } from "../project/approvedRevision.js";
+import { completeApprovedRevision, prepareApprovedRevision, readApprovedRevision } from "../project/approvedRevision.js";
 import { readCandidateRecords } from "../project/candidateLedger.js";
 import { closeProjectWorkspace } from "../project/close.js";
 import { buildProjectPackages } from "../project/packageBuilder.js";
 import { collectProjectStatus } from "../project/status.js";
 import { workspaceVersion } from "../project/workspaceChangelog.js";
+import { recordFixtureVersionIfRequired } from "./workspaceVersionDelivery.fixture.js";
+import { versionDeferred } from "../project/versionDeferral.js";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -57,4 +59,33 @@ test("a refresh in several batches records the workspace version once, after the
   // The last batch asks for the one version record of the whole refresh.
   expect(await runBatch(root, 44, false)).toBe("record-workspace-version");
   expect(await workspaceVersion(root)).toBe(version);
+});
+
+/** A standalone revision of one page, through review and close; returns the next Route node. */
+async function standaloneRevision(root: string, sentence: string) {
+  const prepared = await prepareApprovedRevision({ projectRoot: root, selector: "architecture/usage.md", instruction: "Add a usage note." });
+  await completeApprovedRevision({ projectRoot: root, revision: prepared.revision,
+    markdown: prepared.request.target.markdown.replace("<!-- /context:section -->", `${sentence}\n<!-- /context:section -->`) });
+  await approveCandidates(root, await readCandidateRecords(root));
+  await closeProjectWorkspace(root);
+  return (await collectProjectStatus(root, { managed: true })).workflow.current?.node;
+}
+
+test("a standalone revision between batches also leaves the version to the last batch", async () => {
+  const root = await initialRevisionKnowledge(roots);
+  const version = await workspaceVersion(root);
+  expect(await runBatch(root, 43, true)).toBe("build-next");
+  await buildProjectPackages(root);
+  expect(await versionDeferred(root)).toBe(true);
+  expect(await standaloneRevision(root, "A note between batches.")).toBe("build-next");
+  await buildProjectPackages(root);
+  expect(await runBatch(root, 44, false)).toBe("record-workspace-version");
+  expect(await versionDeferred(root)).toBe(false);
+  await recordFixtureVersionIfRequired(root);
+  expect(await workspaceVersion(root)).not.toBe(version);
+});
+
+test("without a batched refresh a standalone revision records its version as before", async () => {
+  const root = await initialRevisionKnowledge(roots);
+  expect(await standaloneRevision(root, "A standalone note.")).toBe("record-workspace-version");
 });

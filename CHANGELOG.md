@@ -8,6 +8,7 @@ All notable changes to Context are documented here.
 - When a task completes, its review reports are moved to `.tmp/context-runtime/review-archive/<completion time>/` instead of being deleted; the five newest archives are kept.
 - Each `removed_citations` entry whose section still cites the same file of the same source (at other lines or with other text) is marked `same_file: true` with its `current_lines`; such entries normally need nothing. The mark appears in revision previews, submission receipts and the task completion summary.
 - In `remote` mode, a repository skipped because it is not registered on Sourcegraph says how to read it after all: use `auto` mode, or register the repository on Sourcegraph. The skip itself is unchanged.
+- While a refresh runs in batches (`more_batches: true`), a standalone revision between batches also leaves the workspace version to the last batch; `context status` reports `version_deferred` meanwhile. The last batch's update (without `more_batches`) or `context version record` ends the deferral; without a batched refresh, revisions record their version as before.
 
 ## 0.7.108 - 2026-11-30
 

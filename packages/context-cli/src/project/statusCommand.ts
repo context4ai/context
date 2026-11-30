@@ -3,6 +3,7 @@ import { ContextError } from "../lib/errors.js";
 import { ExitCode } from "../types/exitCode.js";
 import type { ResourceReadReceiptSet } from "@c4a/agent-graph";
 import { collectProjectStatus } from "./status.js";
+import { versionDeferred } from "./versionDeferral.js";
 import { SOURCEGRAPH_AUTHORIZATION_ACTION } from "./sourcegraphAuthorization.js";
 import { AUTHORIZATION_REQUIRED } from "./remoteSourceAccess.js";
 import { formatProjectStatus } from "./statusRender.js";
@@ -58,6 +59,9 @@ async function projectStatusSummary(status: ProjectStatus, projectRoot: string):
       ...(source.access_reason_code ? { reason_code: source.access_reason_code } : {}) })) } : {}),
     ...(status.sources.some(waitsForAuthorization) ? { source_authorization: { reason: status.sources.find(waitsForAuthorization)!.access_reason,
       next_action: SOURCEGRAPH_AUTHORIZATION_ACTION } } : {}),
+    // A batched refresh leaves the version to its last batch; say so while it waits.
+    ...(await versionDeferred(projectRoot) ? { version_deferred: { message: "A refresh is running in batches (more_batches): revisions until its last batch leave the workspace version to that batch. "
+      + "An update without more_batches, or context version record, ends the deferral." } } : {}),
     workflow: { status: status.workflow.status, revision: status.workflow.revision },
     next_route: await workflowRouteOutput(projectRoot, status.workflow.current),
     ...(maintenance.state.active || maintenance.state.pending.length ? { maintenance: {
