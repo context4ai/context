@@ -21,6 +21,11 @@ export const AUTHORIZATION_REQUIRED = "sourcegraph-authorization-required";
 /** `--source-mode` (copied into the environment by the CLI) or `CONTEXT_SOURCE_MODE`.
  * Default `local`: repository sources are read from checkouts and nothing is sent anywhere. */
 /** Only modes that fall back to a checkout point to one. */
+/** Remote mode skips an unregistered repository by design; say how to read it after all. */
+function unregisteredHint(): string {
+  return sourceMode() === "remote" ? " To read it, use auto mode (CONTEXT_SOURCE_MODE=auto), or register the repository on Sourcegraph." : "";
+}
+
 function checkoutFallbackHint(): string {
   return sourceMode() === "remote" ? "." : "; otherwise restore the local checkout.";
 }
@@ -411,7 +416,7 @@ async function decide(projectRoot: string, entry: RepoEntry, mode: "remote" | "a
   catch (error) {
     const failed = requestFailure(error);
     if (failed.status === 401) return unauthorized();
-    if (failed.code === "REPOSITORY_NOT_FOUND") return unavailable("repository-not-registered", `${remote.name} is not registered on Sourcegraph at ${client!.url}.`);
+    if (failed.code === "REPOSITORY_NOT_FOUND") return unavailable("repository-not-registered", `${remote.name} is not registered on Sourcegraph at ${client!.url}.${unregisteredHint()}`);
     return unavailable("sourcegraph-scope-unavailable", `Sourcegraph cannot report ${remote.name} at ${entry.ref}: ${failureText(failed)}.`);
   }
   const host = codeHostName(availability.CodeHost);

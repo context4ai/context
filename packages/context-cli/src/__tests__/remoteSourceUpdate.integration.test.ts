@@ -164,6 +164,9 @@ test("a cited source outside the update that remote mode cannot read is skipped,
   const result = await withCommandReadCache(() => beginKnowledgeUpdate(remote, { scopes: [other] }));
   expect(result).toMatchObject({ outcome: "update-prepared",
     skipped_sources: [{ source_ref: DOCUMENT_REVISION_SOURCE_REF, reason_code: "repository-not-registered" }] });
+  // The skip says how to read the repository after all.
+  expect((result as unknown as { skipped_sources: Array<{ reason: string }> }).skipped_sources[0]!.reason)
+    .toContain("use auto mode (CONTEXT_SOURCE_MODE=auto), or register the repository on Sourcegraph");
   const update = (await readKnowledgeUpdate(remote))!;
   expect(update.outside_scope).toBeUndefined();
   expect(update.expand_scope).toBeUndefined();
