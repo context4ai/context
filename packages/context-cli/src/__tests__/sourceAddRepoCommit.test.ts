@@ -84,6 +84,8 @@ test("remote mode registers a commit Sourcegraph can read or a remote branch or 
   const allowed = await add("older", unknown, { allowUnverifiedRef: true });
   expect(allowed.source.git.ref).toBe(unknown);
   expect(allowed.warning).toContain("registered as requested");
+  // Remote mode never points to a local checkout, also in the registered source's status.
+  expect(JSON.stringify(allowed)).not.toContain("restore the local checkout");
   expect(await registered(projectRoot)).toContain("older");
 });
 

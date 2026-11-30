@@ -20,6 +20,11 @@ export const AUTHORIZATION_REQUIRED = "sourcegraph-authorization-required";
 
 /** `--source-mode` (copied into the environment by the CLI) or `CONTEXT_SOURCE_MODE`.
  * Default `local`: repository sources are read from checkouts and nothing is sent anywhere. */
+/** Only modes that fall back to a checkout point to one. */
+function checkoutFallbackHint(): string {
+  return sourceMode() === "remote" ? "." : "; otherwise restore the local checkout.";
+}
+
 export function sourceMode(): SourceMode {
   const value = process.env.CONTEXT_SOURCE_MODE?.trim() || "local";
   if (value === "local" || value === "remote" || value === "auto") return value;
@@ -406,7 +411,7 @@ async function decide(projectRoot: string, entry: RepoEntry, mode: "remote" | "a
     if (prepared && !prepared.ready && prepared.unauthorized) return unauthorized();
     if (!prepared?.ready) {
       return unavailable("revision-unavailable", prepared?.reason ?? `Sourcegraph cannot read ${remote.name} at the registered commit ${entry.ref} yet. `
-        + "context update --pending prepares it when the site allows; otherwise restore the local checkout.");
+        + `context update --pending prepares it when the site allows${checkoutFallbackHint()}`);
     }
   }
   return { access: "remote", site: client!.url, repository: remote.name, commit: entry.ref,
