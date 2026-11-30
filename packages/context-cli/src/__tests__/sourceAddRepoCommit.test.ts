@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addRepoSource } from "../project/repoSources.js";
@@ -115,4 +115,51 @@ test("without a token remote mode refuses and reports the authorization step", a
   expect(error).toMatchObject({ detail: { reason_code: "source-ref-unverified",
     source_authorization: { next_action: { mcp_tool: "authorize_cli" } }, next_action: { mcp_tool: "authorize_cli" } } });
   expect(await registered(projectRoot)).not.toContain("widgets");
+});
+
+test("auto mode accepts a readable commit, one the checkout has, or a branch head, and refuses others without checkout hints", async () => {
+  const { upstream, checkout, projectRoot, first, second } = await fixture();
+  const unknown = "1234567890123456789012345678901234567890";
+  const fake = await startFakeSourcegraph({ repo: upstream, repository: "acme/widgets", unobserved: new Set([second]),
+    refs: [{ name: "feature", kind: "branch", commit: second }] });
+  cleanups.push(fake.close);
+  remoteMode(fake.url);
+  process.env.CONTEXT_SOURCE_MODE = "auto";
+  const add = (module: string, ref: string, local?: string) => withCommandReadCache(() => addRepoSource({ projectRoot, namespace: "20260101",
+    module, remote: "https://code.example.com/acme/widgets.git", ref, ...(local ? { local } : {}) }));
+  expect(await add("readable", first)).not.toHaveProperty("warning");
+  expect((await add("head", second)).info).toContain("refs/heads/feature");
+  const before = await registered(projectRoot);
+  const refused = await add("typo", unknown).catch((error: { message: string }) => error);
+  expect((refused as { message: string }).message).toContain(`Sourcegraph cannot confirm commit ${unknown}`);
+  expect(JSON.stringify(refused)).not.toMatch(/Using the local checkout|restore the local checkout|recovery-plan/u);
+  expect(await registered(projectRoot)).toBe(before);
+  // Sourcegraph cannot read it and no branch points at it, but the checkout has it.
+  const offline = await startFakeSourcegraph({ repo: upstream, repository: "acme/widgets", unobserved: new Set([first]) });
+  cleanups.push(offline.close);
+  remoteMode(offline.url);
+  process.env.CONTEXT_SOURCE_MODE = "auto";
+  expect((await add("checkout", first, checkout)).source.git.ref).toBe(first);
+});
+
+test("the refs check treats a truncated or endless catalog as unverified and a rejected token as missing authorization", async () => {
+  const { upstream, projectRoot, second } = await fixture();
+  const add = (module: string) => withCommandReadCache(() => addRepoSource({ projectRoot, namespace: "20260101", module,
+    remote: "https://code.example.com/acme/widgets.git", ref: second }));
+  for (const [options, expected] of [[{ refsTruncated: true }, "lists only part"], [{ refsRepeatCursor: true }, "could not be listed to the end"]] as const) {
+    const fake = await startFakeSourcegraph({ repo: upstream, repository: "acme/widgets", unobserved: new Set([second]), ...options });
+    cleanups.push(fake.close);
+    remoteMode(fake.url);
+    await expect(add("truncated")).rejects.toThrow(expected);
+  }
+  const rejecting = await startFakeSourcegraph({ repo: upstream, repository: "acme/widgets", unobserved: new Set([second]), tokens: ["temp-1"],
+    refsFailure: { status: 401, code: "AUTHENTICATION_REQUIRED" } });
+  cleanups.push(rejecting.close);
+  delete process.env.SOURCEGRAPH_URL; delete process.env.SOURCEGRAPH_API_TOKEN;
+  const tokenPath = join(projectRoot, ".tmp/context-runtime/sourcegraph/token.json");
+  await mkdir(join(tokenPath, ".."), { recursive: true });
+  await writeFile(tokenPath, JSON.stringify({ host: rejecting.url, token: "temp-1" }));
+  const error = await add("rejected").catch((value: { detail?: Record<string, unknown> }) => value);
+  expect(error).toMatchObject({ detail: { source_authorization: { next_action: { mcp_tool: "authorize_cli" } } } });
+  await expect(readFile(tokenPath, "utf8")).rejects.toThrow();
 });

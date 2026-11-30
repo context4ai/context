@@ -501,7 +501,12 @@ first and update them in batches, so each review covers related pages:
    batch is reviewed, closed and built as usual, but the Route does not ask for
    a workspace version, so the next batch can start right after the build.
    Leave it out of the last batch; its Route records the one version (and
-   changelog entry) of the whole refresh.
+   changelog entry) of the whole refresh. When earlier batches were already
+   committed and the workspace has no `v<version>` tag (for example a
+   workspace inside a larger repository), the default comparison base is
+   `HEAD` and would list only the last batch: run `context version inspect
+   --base <commit before the first batch> --format json` and record with the
+   same `base_ref`, or commit all batches after the version record.
 5. **`--pending` only for one repository-only batch.** `context update
    --pending` covers repositories only and is a write: once it runs, the batch
    cannot be split with `--input` without rolling back. Use it only when the

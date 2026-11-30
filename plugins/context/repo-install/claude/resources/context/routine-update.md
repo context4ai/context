@@ -176,6 +176,10 @@ workspace targets or the delivery configuration.
 11. **Merge each batch.** Commit only that batch's files and PLAN progress; the
    last batch also records the run's one increasing version and changelog as
    the workspace requires (earlier batches ran with `more_batches: true`).
+   Note the commit before the first batch in the PLAN. When earlier batches
+   were committed and the workspace has no `v<version>` tag, inspect with
+   `context version inspect --base <that commit> --format json` and record the
+   version with the same `base_ref`, so the changelog covers every batch.
    Fetch the remote first. If it moved, note the remote commit, rebase, and when
    only the version or changelog conflicts, take the remote's files; then run
    `context version inspect --base <that remote commit> --format json` and record

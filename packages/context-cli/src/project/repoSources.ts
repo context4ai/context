@@ -391,7 +391,7 @@ function validPinnedRef(ref: string, diagnostics: string[]): boolean {
 
 /** A typo SHA must not become a registration. A commit the checkout lacks is fetched
  * from origin once, as `update --pending` would; with a remote source mode, Sourcegraph
- * checks it after registration instead, because the checkout is not read. */
+ * checks it before registration instead (verifyRemoteRef), because the checkout is not read. */
 async function assertCommitInCheckout(input: { gitRoot: string; ref: string; sourceName: string }): Promise<void> {
   const { sourceMode } = await import("./remoteSourceAccess.js");
   if (sourceMode() !== "local") return;
@@ -744,17 +744,19 @@ async function verifyRemoteRef(projectRoot: string, source: RepoSourceRecord, al
   const access = await remoteAccess.repositoryAccess(projectRoot, `repo:${source.name}`, entry);
   if (access.access === "remote") return {};
   if (remoteAccess.sourceMode() === "auto" && await checkoutHasCommit(projectRoot, source)) return {};
-  const reasonCode = access.access === "skipped" ? access.reason_code : undefined;
+  const reasonCode = access.reason_code;
   const head = reasonCode === "revision-unavailable" ? await remoteAccess.remoteRefHead(projectRoot, entry) : undefined;
   if (head?.state === "head") {
     return { info: `Commit ${source.git.ref} is the head of ${head.ref}, but Sourcegraph cannot read it yet; `
       + "context update --pending prepares it when the site allows." };
   }
-  const reason = head?.state === "unverifiable" ? head.reason : head?.state === "absent"
-    ? "Sourcegraph has not observed the commit, and no branch or tag of the remote points at it." : access.reason ?? "Sourcegraph is not available.";
+  const reason = head?.state === "unverifiable" || head?.state === "unauthorized" ? head.reason : head?.state === "absent"
+    ? "Sourcegraph has not observed the commit, and no branch or tag of the remote points at it."
+    : (access.access === "local" ? access.cause : access.reason) ?? "Sourcegraph is not available.";
   if (allowUnverified) return { warning: `Sourcegraph cannot confirm commit ${source.git.ref}: ${reason} It was registered as requested.` };
   const { SOURCEGRAPH_AUTHORIZATION_ACTION } = await import("./sourcegraphAuthorization.js");
-  const authorization = reasonCode === remoteAccess.AUTHORIZATION_REQUIRED ? { reason, next_action: SOURCEGRAPH_AUTHORIZATION_ACTION } : undefined;
+  const authorization = reasonCode === remoteAccess.AUTHORIZATION_REQUIRED || head?.state === "unauthorized"
+    ? { reason, next_action: SOURCEGRAPH_AUTHORIZATION_ACTION } : undefined;
   throw new ContextError(ExitCode.UserError, `Sourcegraph cannot confirm commit ${source.git.ref}: ${reason}`, {
     category: ErrorCategory.UserInputInvalid,
     reason_code: "source-ref-unverified",
@@ -766,7 +768,6 @@ async function verifyRemoteRef(projectRoot: string, source: RepoSourceRecord, al
   });
 }
 
-/** Auto mode may still read a commit the checkout already has. */
 /** In a remote source mode, status describes Sourcegraph access, not the checkout. */
 async function remoteSourceStatus(projectRoot: string, status: RepoSourceStatus): Promise<RepoSourceStatus> {
   const { sourceMode } = await import("./remoteSourceAccess.js");
@@ -775,6 +776,7 @@ async function remoteSourceStatus(projectRoot: string, status: RepoSourceStatus)
   return (await withSourceAccess(projectRoot, [status]))[0] ?? status;
 }
 
+/** Auto mode may still read a commit the checkout already has. */
 async function checkoutHasCommit(projectRoot: string, source: RepoSourceRecord): Promise<boolean> {
   const localAbs = resolveLocalPath(projectRoot, source.local);
   const gitRoot = localAbs !== null && existsSync(localAbs) ? await resolveGitRoot(localAbs) : null;

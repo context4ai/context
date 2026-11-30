@@ -33,6 +33,10 @@ export interface FakeSourcegraphOptions {
   /** Remote branches and tags for the refs catalog; `refsPreparing` answers REFS_CATALOG_PREPARING that many times first. */
   refs?: Array<{ name: string; kind: "branch" | "tag"; commit: string }>;
   refsPreparing?: number;
+  /** An error answer for every refs request, a truncated catalog, or a cursor that never advances. */
+  refsFailure?: { status: number; code: string };
+  refsTruncated?: boolean;
+  refsRepeatCursor?: boolean;
   /** One-time codes: a token answer or an error answer. */
   codes?: Map<string, { token: string } | { status: number; code: string }>;
 }
@@ -156,10 +160,13 @@ export async function startFakeSourcegraph(options: FakeSourcegraphOptions) {
         },
     "/v1/repo/availability": (_body, _revision, response) => json(response, { name: options.repository, jobs }),
     "/v1/repo/refs": (_body, _revision, response) => {
+      if (options.refsFailure) return error(response, options.refsFailure.status, options.refsFailure.code);
       if (refsPreparing > 0) { refsPreparing--; return error(response, 503, "REFS_CATALOG_PREPARING", {}, { "Retry-After": "1" }); }
+      if (options.refsRepeatCursor) return json(response, { repo: options.repository, refs: [], has_more: true, next_cursor: "same" });
       const start = Number(refsCursor ?? 0);
       const all = (options.refs ?? []).map(item => ({ ...item, ref: `refs/${item.kind === "tag" ? "tags" : "heads"}/${item.name}` }));
-      return json(response, { repo: options.repository, refs: all.slice(start, start + 2), has_more: start + 2 < all.length,
+      return json(response, { repo: options.repository, catalog: { state: "ready", truncated: options.refsTruncated === true },
+        refs: all.slice(start, start + 2), has_more: start + 2 < all.length,
         ...(start + 2 < all.length ? { next_cursor: String(start + 2) } : {}) });
     },
     "/api/admin/v1/repo/prepare": (body, revision, response) => {

@@ -238,12 +238,13 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
     const allScopes = [...new Set(articles.flatMap(article => article.sections.flatMap(section => section.references.map(reference => reference.source_ref))))];
     const outsideScopes = allScopes.filter(source => !scopes.some(scope => repoContentScopeMatches(scope.source_ref, source)));
     const outside = outsideScopes.length ? await inspectSettledReferences(projectRoot, articles, outsideScopes, settled, { advisory: true }) : undefined;
-    // A source remote mode could not read is reported in skipped_sources, not offered as a scope to add.
+    // A source remote mode could not read, in scope or not, is reported in skipped_sources only,
+    // never offered as a scope to add.
     const unread = recordedSourceAccess().filter(item => item.access === "skipped" && outsideScopes.includes(item.source_ref)
       && !skipped.some(entry => entry.source_ref === item.source_ref));
     skipped.push(...unread.map(item => ({ source_ref: item.source_ref, reason_code: item.reason_code ?? "skipped", reason: item.reason ?? "" })));
     const outsideReferences = outside?.observations.filter(item => item.state !== "current"
-      && !unread.some(entry => entry.source_ref === item.reference.source_ref)) ?? [];
+      && !skipped.some(entry => entry.source_ref === item.reference.source_ref)) ?? [];
     // Status reports every missing resource; the update lists only those of its own sources.
     const missingResources = (await readMissingLarkResources(projectRoot))
       .filter(item => scopes.some(scope => repoContentScopeMatches(scope.source_ref, item.source)));

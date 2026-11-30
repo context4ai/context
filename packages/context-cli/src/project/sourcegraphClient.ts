@@ -149,7 +149,8 @@ export function createSourcegraphClient(site: SourcegraphSite, fetchImpl: typeof
     },
     /** One page of the remote's branches and tags with the commits they point at; independent of indexing. */
     refs(repository: string, after?: string) {
-      return json<{ refs?: Array<{ name?: string; ref?: string; kind?: string; commit?: string }>; next_cursor?: string; has_more?: boolean }>(send(
+      return json<{ refs?: Array<{ name?: string; ref?: string; kind?: string; commit?: string }>; next_cursor?: string; has_more?: boolean;
+        catalog?: { state?: string; truncated?: boolean } }>(send(
         sourcegraphEndpoint(site.url, `/v1/repo/refs?repo=${encodeURIComponent(repository)}&kind=all&first=100${after ? `&after=${encodeURIComponent(after)}` : ""}`),
         { headers: headers() }, fetchImpl));
     },
