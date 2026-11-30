@@ -11,12 +11,13 @@ import { withProjectWriteLock } from "./writeLock.js";
 import { CANDIDATE_SNAPSHOT_ROOT, INDEXER_RUNTIME_ROOT, LIFECYCLE_ROOT, REVIEW_ACTION_ROOT, REVIEW_RUNTIME_ROOT, STRUCTURE_REPORT_ROOT } from "./lifecyclePaths.js";
 import { MAINTENANCE_ROOT } from "./maintenanceStorage.js";
 import { PRODUCTION_STAGES_ROOT } from "./productionStageStore.js";
+import { VERSION_DEFERRAL_FILE } from "./versionDeferral.js";
 
 // Only Context-owned task state. Never own .tmp/repo, reports outside runtime,
 // source snapshots, approved pages, package output, locks or transaction journals.
 export const PREPARATION_ROOTS = [LIFECYCLE_ROOT, INDEXER_RUNTIME_ROOT, MAINTENANCE_ROOT,
   REVIEW_RUNTIME_ROOT, REVIEW_ACTION_ROOT, STRUCTURE_REPORT_ROOT, CANDIDATE_SNAPSHOT_ROOT,
-  PRODUCTION_STAGES_ROOT, ".tmp/context-runtime/revision", ".tmp/context-runtime/format-only-update.json"];
+  PRODUCTION_STAGES_ROOT, ".tmp/context-runtime/revision", ".tmp/context-runtime/format-only-update.json", VERSION_DEFERRAL_FILE];
 const KIND = "prepare-workspace";
 const previewCommand = "context task prepare --format json";
 const applyCommand = (revision: string) => `${previewCommand} --apply --plan-digest '${revision}'`;

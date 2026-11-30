@@ -89,3 +89,29 @@ test("without a batched refresh a standalone revision records its version as bef
   const root = await initialRevisionKnowledge(roots);
   expect(await standaloneRevision(root, "A standalone note.")).toBe("record-workspace-version");
 });
+
+test("status shows the deferral, and an update that is skipped or fails leaves it as it was", async () => {
+  const { formatProjectStatus } = await import("../project/statusRender.js");
+  const { setVersionDeferral } = await import("../project/versionDeferral.js");
+  const root = await initialRevisionKnowledge(roots);
+  await setVersionDeferral(root, true);
+  const status = await collectProjectStatus(root);
+  expect(status.versionDeferred).toBe(true);
+  expect(formatProjectStatus(status)).toContain("deferred to the last batch");
+  // A failing update (a scope outside the requirement) and a skipped one (remote mode
+  // without a token) change nothing, in either direction.
+  const failing = { scopes: [{ requirement_ref: "workspace-knowledge", source_ref: "repo:20260903/missing" }] };
+  for (const deferred of [true, false]) {
+    await setVersionDeferral(root, deferred);
+    for (const more of [true, false]) {
+      await expect(beginKnowledgeUpdate(root, { ...failing, ...(more ? { more_batches: true } : {}) })).rejects.toThrow();
+      expect(await versionDeferred(root)).toBe(deferred);
+      process.env.CONTEXT_SOURCE_MODE = "remote";
+      try { expect(await beginKnowledgeUpdate(root, { scopes: [scope], ...(more ? { more_batches: true } : {}) })).toMatchObject({ outcome: "sources-skipped" }); }
+      finally { delete process.env.CONTEXT_SOURCE_MODE; }
+      expect(await versionDeferred(root)).toBe(deferred);
+    }
+  }
+  await setVersionDeferral(root, false);
+  expect((await collectProjectStatus(root)).versionDeferred).toBeUndefined();
+});

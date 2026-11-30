@@ -156,8 +156,6 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
       pendingIssues = pending.issues;
       input = { scopes: pending.scopes };
     } else input = knowledgeUpdateInputSchema.parse(value);
-    // Until the last batch of a refresh, every revision leaves the version to it.
-    await setVersionDeferral(projectRoot, input.more_batches === true);
     // Remote source modes decide each repository once, before any read. A repository
     // Sourcegraph cannot serve in remote mode is left out and keeps its processed version.
     const { skipped, remoteSources, report } = await decideUpdateSourceAccess(projectRoot, input.scopes, options.pending === true);
@@ -190,9 +188,10 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
       return scope && typeof from === "string"
         ? [{ source_ref: source, from, to: scope.processed_version, cited: new Set(citedPaths(source, articles)) }] : [];
     });
-    // Only `update --pending` uses the network, once and before any read: the new and
-    // processed commits (one shared attempt each), then the cited files' contents that a
-    // partial clone lacks. An explicit update reads what the checkouts already have.
+    // `update --pending` uses the network once, before any read: the new and processed
+    // commits (one shared attempt each), then the cited files' contents that a partial
+    // clone lacks. An explicit update reads the commits the checkouts have; only a partial
+    // clone downloads the processed commit's cited contents for history below.
     const network = options.pending === true;
     let prepared: Awaited<ReturnType<typeof prepareRepositoryContents>> = [];
     let fetchFailures = new Map<string, string>();
@@ -277,6 +276,9 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
     const request = updateSchema.parse({ ...payload, revision: indexerProtocolDigest(payload) });
     await recordFormatOnlyRelocations(projectRoot, await migrateUnchangedScopeReferences(projectRoot, scopes.map(scope => scope.source_ref)));
     await atomicWriteFile(join(projectRoot, await revisionStoragePath(projectRoot)), `${JSON.stringify(request)}\n`);
+    // Only a started update changes the deferral: until the last batch of a refresh,
+    // every revision leaves the version to it.
+    await setVersionDeferral(projectRoot, input.more_batches === true);
     markSubmissionState("committed");
     return { outcome: "update-prepared", revision: request.revision, ...(pendingIssues.length ? { diagnostics: pendingIssues } : {}),
       ...report(),

@@ -323,6 +323,7 @@ async function collectProjectStatusSnapshotInternal(
   });
   const status: ProjectStatus = {
     ...(sourceUpdate ? { sourceUpdate } : {}),
+    ...(observation.versionDeferred ? { versionDeferred: true as const } : {}),
     repoContent: await inspectRepoContentLinks(projectRoot),
     projectRoot,
     sourceCount: observation.sourceCount,

@@ -204,6 +204,14 @@ test("a removed citation whose section still cites the same file is marked same_
   // Really removed, or moved to another file: not marked.
   expect(removedCitations(previous, [{ id: "s", references: [] }])[0]).not.toHaveProperty("same_file");
   expect(removedCitations(previous, [{ id: "s", references: [otherFile] }])[0]).not.toHaveProperty("same_file");
+  // The same path of another source is another file.
+  const otherSource = createArticleSourceReference("note:20260913/c", { path: "a.md", start_line: 3, end_line: 3 }, text);
+  expect(removedCitations(previous, [{ id: "s", references: [otherSource] }])[0]).not.toHaveProperty("same_file");
+  // Several citations of one file: the kept one is not listed; the replaced one lists every current place.
+  const third = createArticleSourceReference("note:20260912/a", { path: "a.md", start_line: 4, end_line: 4 }, text);
+  expect(removedCitations([{ id: "s", references: [first, second] }], [{ id: "s", references: [second, third] }])).toEqual([{ section_id: "s",
+    source_ref: "note:20260912/a", path: "a.md", start_line: 2, end_line: 2, same_file: true,
+    current_lines: [{ start_line: 3, end_line: 3 }, { start_line: 4, end_line: 4 }] }]);
 });
 
 test("suggested locators submit as new citations, never as another earlier citation", async () => {

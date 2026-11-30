@@ -6,6 +6,9 @@ import { dirname, join } from "node:path";
  * Runtime state only; the last batch's update or a version record clears it. */
 export const VERSION_DEFERRAL_FILE = join(".tmp", "context-runtime", "version-deferred.json");
 
+export const VERSION_DEFERRAL_MESSAGE = "A refresh is running in batches (more_batches): revisions until its last batch leave the workspace version to that batch. "
+  + "An update without more_batches, or context version record, ends the deferral.";
+
 export async function versionDeferred(root: string): Promise<boolean> {
   return stat(join(root, VERSION_DEFERRAL_FILE)).then(() => true, () => false);
 }

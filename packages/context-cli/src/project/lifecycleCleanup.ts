@@ -23,16 +23,18 @@ export const REVIEW_ARCHIVE_KEEP = 5;
 /** A completed task's review reports stay readable: the review directory moves to
  * review-archive/<completion time>/ and only the newest few archives are kept.
  * Archiving is best effort; the cleanup below removes whatever could not move. */
-async function archiveReviewReports(projectRoot: string): Promise<string | undefined> {
+export async function archiveReviewReports(projectRoot: string, now = new Date()): Promise<string | undefined> {
   const source = join(projectRoot, REVIEW_RUNTIME_ROOT);
   try {
     if (!(await lstat(source)).isDirectory() || !(await readdir(source)).some(name => name.endsWith(".html"))) return undefined;
     const archive = join(projectRoot, REVIEW_ARCHIVE_ROOT);
     await mkdir(archive, { recursive: true });
-    const id = new Date().toISOString().replace(/[:.]/gu, "-");
-    const taken = new Set(await readdir(archive));
-    let name = id;
-    for (let index = 1; taken.has(name); index++) name = `${id}-${index}`;
+    const id = now.toISOString().replace(/[:.]/gu, "-");
+    // Same millisecond: a zero-padded suffix past the highest one, even when older ones
+    // were evicted, so names still sort in completion order.
+    const same = (await readdir(archive)).filter(item => item === id || item.startsWith(`${id}-`));
+    const last = Math.max(-1, ...same.map(item => item === id ? 0 : Number(item.slice(id.length + 1)) || 0));
+    const name = last < 0 ? id : `${id}-${String(last + 1).padStart(4, "0")}`;
     await rename(source, join(archive, name));
     const kept = (await readdir(archive)).sort().reverse();
     for (const old of kept.slice(REVIEW_ARCHIVE_KEEP)) await rm(join(archive, old), { recursive: true, force: true });
@@ -49,7 +51,8 @@ const COMPLETED_RUNTIME_PATHS = [
   INDEXER_RUNTIME_ROOT,
 ] as const;
 
-export async function clearCompletedLifecycle(projectRoot: string, options: { discardUnfinishedProduction?: boolean } = {}): Promise<void> {
+/** `archiveReview: false` (rollback) discards unapproved review reports instead of archiving them. */
+export async function clearCompletedLifecycle(projectRoot: string, options: { discardUnfinishedProduction?: boolean; archiveReview?: boolean } = {}): Promise<void> {
   const production = await readProductionStage(projectRoot);
   if (production && !options.discardUnfinishedProduction) {
     if (production.delivery) throw new TypeError("Partial delivery must retain the production stage and its unfinished tasks; finish the build or explicitly resume writing.");
@@ -64,7 +67,7 @@ export async function clearCompletedLifecycle(projectRoot: string, options: { di
       throw new TypeError("Review and close must complete before production cleanup; run context status --format json");
     }
   }
-  await archiveReviewReports(projectRoot);
+  if (options.archiveReview !== false) await archiveReviewReports(projectRoot);
   // Keep the current compile/revision/rollback pointer until every other task
   // artifact has been removed. A failed cleanup must still block a new task.
   for (const path of COMPLETED_RUNTIME_PATHS) {
