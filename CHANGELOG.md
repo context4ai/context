@@ -2,6 +2,13 @@
 
 All notable changes to Context are documented here.
 
+## 0.7.108 - 2026-11-30
+
+- A refresh of several registered sources in batches records the workspace version once. Add `more_batches: true` to the `context update --input` of every batch but the last: that batch is reviewed, closed and built as usual, but its Route does not ask for a version, so the next batch can start right after the build; the last batch records the one version and changelog entry. When earlier batches were committed and the workspace has no `v<version>` tag, the guidance has the last batch inspect and record the version against the commit before the first batch (`context version inspect --base <commit>`).
+- `context source add repo` verifies the registered commit before writing it. In local mode the checkout must have it; a commit only its origin has is fetched once, and one neither has (for example a mistyped SHA) is refused. In `remote` and `auto` modes Sourcegraph must be able to read it, or a branch or tag of the remote must point at it (then it is registered with an `info` that `context update --pending` can prepare it); otherwise the registration is refused, including when Sourcegraph is unreachable or authorization is missing (the latter with the `source_authorization` step). `--allow-unverified-ref` registers such a commit with a warning, for example an older commit no branch or tag points at. In `auto` mode a commit the local checkout already has is also accepted.
+- A repository that remote mode skips, whether in the update's scope or only cited by its pages, is reported in `skipped_sources` only: it no longer appears in `outside_scope` or `expand_scope`, so the update request is the same as with a readable checkout.
+- In `remote` mode, `status`, `source add repo` and unreadable-commit messages no longer suggest restoring or cloning a local checkout.
+
 ## 0.7.107 - 2026-11-29
 
 - Repository sources can be read from Sourcegraph instead of a local checkout. With `CONTEXT_SOURCE_MODE=remote` or `auto` (or `--source-mode` on `update`, `verify`, `status`, `revise` and the root command), `context update --input` and `--pending`, revisions, submission checks, `verify` and `status` read a registered repository's raw blobs at the registered commit, checked against their Git object ids, and compare commits with names-only diffs and directory lists. Citations, `changed_references`, reference evidence and `uncited_changes` (including `new_directory`) are the same as from a checkout; a deleted or retyped cited file gives the same `source-file-missing` or `source-file-type`, and every other remote failure is a read failure, never a citation change. Writing new pages, code parsing, `source restore` and `source ensure` still use checkouts.
