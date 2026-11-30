@@ -36,6 +36,8 @@ export const knowledgeUpdateInputSchema = z.object({
   scopes: z.array(z.object({ requirement_ref: z.string().min(1), source_ref: z.string().min(1),
     module_refs: z.array(z.string().min(1)).min(1).optional(), processed_version: z.string().min(1).optional() }).strict()).min(1),
   changes: z.string().optional(),
+  /** Another batch of the same refresh follows: defer the workspace version record to the last batch. */
+  more_batches: z.literal(true).optional(),
 }).strict();
 const updateSchema = z.object({
   protocol: z.literal("context.source-update/v1"), revision: z.string(),
@@ -45,7 +47,7 @@ const updateSchema = z.object({
     view_ref: z.string() }).strict()),
   refresh_sources: z.array(z.string().min(1)).min(1).optional(),
   structure_proposal: indexerCurrentActionInputDefinitions.sourceUpdate.omit({ stage: true }).optional(),
-  previous_versions: z.array(z.string().nullable()), changes: z.string().optional(),
+  previous_versions: z.array(z.string().nullable()), changes: z.string().optional(), more_batches: z.literal(true).optional(),
   repo_content: z.unknown().optional(),
   scope_pages: z.array(z.string()).optional(),
   changed_references: z.array(z.object({ path: z.string(), section_id: z.string(), state: z.enum(["changed", "unavailable", "not-found", "ambiguous"]),
@@ -236,7 +238,13 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
     const allScopes = [...new Set(articles.flatMap(article => article.sections.flatMap(section => section.references.map(reference => reference.source_ref))))];
     const outsideScopes = allScopes.filter(source => !scopes.some(scope => repoContentScopeMatches(scope.source_ref, source)));
     const outside = outsideScopes.length ? await inspectSettledReferences(projectRoot, articles, outsideScopes, settled, { advisory: true }) : undefined;
-    const outsideReferences = outside?.observations.filter(item => item.state !== "current") ?? [];
+    // A source remote mode could not read, in scope or not, is reported in skipped_sources only,
+    // never offered as a scope to add.
+    const unread = recordedSourceAccess().filter(item => item.access === "skipped" && outsideScopes.includes(item.source_ref)
+      && !skipped.some(entry => entry.source_ref === item.source_ref));
+    skipped.push(...unread.map(item => ({ source_ref: item.source_ref, reason_code: item.reason_code ?? "skipped", reason: item.reason ?? "" })));
+    const outsideReferences = outside?.observations.filter(item => item.state !== "current"
+      && !skipped.some(entry => entry.source_ref === item.reference.source_ref)) ?? [];
     // Status reports every missing resource; the update lists only those of its own sources.
     const missingResources = (await readMissingLarkResources(projectRoot))
       .filter(item => scopes.some(scope => repoContentScopeMatches(scope.source_ref, item.source)));
@@ -261,7 +269,7 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
         section_id: item.section_id, state: item.state, source_ref: item.reference.source_ref, locator: item.reference.locator,
         evidence_ref: referenceEvidenceKey(item.reference), ...(item.reason ? { reason: item.reason } : {}) })) }),
       previous_versions: scopes.map((scope) => processedVersionForScope(settled, scope) ?? null),
-      ...(input.changes === undefined ? {} : { changes: input.changes }) };
+      ...(input.changes === undefined ? {} : { changes: input.changes }), ...(input.more_batches ? { more_batches: true as const } : {}) };
     const request = updateSchema.parse({ ...payload, revision: indexerProtocolDigest(payload) });
     await recordFormatOnlyRelocations(projectRoot, await migrateUnchangedScopeReferences(projectRoot, scopes.map(scope => scope.source_ref)));
     await atomicWriteFile(join(projectRoot, await revisionStoragePath(projectRoot)), `${JSON.stringify(request)}\n`);
@@ -390,6 +398,7 @@ export async function completeKnowledgeUpdate(input: { projectRoot: string; revi
     }
     await prepareApprovedRevision({ projectRoot: input.projectRoot, replace_current: true, selector: first.path,
       instruction: first.instruction, pending_targets: remaining, processed_scopes: request.scopes, requirements: request.requirements,
+      version_deferred: request.more_batches === true,
       ...(first.supporting_sources === undefined ? {} : { supporting_sources: first.supporting_sources }),
       ...(first.create === undefined ? {} : { create: first.create }) });
     // Maintenance queued while the update was inspected joins its page batch.

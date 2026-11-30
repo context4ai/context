@@ -155,7 +155,7 @@ export async function readSourceStatus(projectRoot: string): Promise<{
 
 /** A source Sourcegraph serves needs no checkout for updates, revisions and verification,
  * so its checkout diagnostics would only lead to an unnecessary clone. */
-async function withSourceAccess(projectRoot: string, statuses: RepoSourceStatus[]): Promise<RepoSourceStatus[]> {
+export async function withSourceAccess(projectRoot: string, statuses: RepoSourceStatus[]): Promise<RepoSourceStatus[]> {
   const registry = await loadSourcesRegistry({ rootDir: projectRoot });
   return Promise.all(statuses.map(async status => {
     const entry = registry.repos.find(item => item.name === status.name || item.id === status.name);
@@ -172,6 +172,11 @@ async function withSourceAccess(projectRoot: string, statuses: RepoSourceStatus[
       return { ...status, access: "skipped" as const, access_reason: access.reason, access_reason_code: access.reason_code,
         diagnostics: ["waiting for Sourcegraph authorization (see source_authorization); a local checkout is needed only to write new pages or parse code."],
         agent_hints: status.agent_hints.filter(hint => !hint.startsWith("repo-local-checkout")) };
+    }
+    // Remote mode never reads the checkout, so its state is not advice either.
+    if (access.access === "skipped" && sourceMode() === "remote") {
+      return { ...status, access: "skipped" as const, access_reason: access.reason, access_reason_code: access.reason_code,
+        diagnostics: [`not read in remote mode: ${access.reason}`], agent_hints: [] };
     }
     return { ...status, access: access.access, ...(access.reason ? { access_reason: access.reason } : {}),
       ...(access.access === "skipped" ? { access_reason_code: access.reason_code } : {}) };

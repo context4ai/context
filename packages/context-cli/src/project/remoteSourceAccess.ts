@@ -20,6 +20,11 @@ export const AUTHORIZATION_REQUIRED = "sourcegraph-authorization-required";
 
 /** `--source-mode` (copied into the environment by the CLI) or `CONTEXT_SOURCE_MODE`.
  * Default `local`: repository sources are read from checkouts and nothing is sent anywhere. */
+/** Only modes that fall back to a checkout point to one. */
+function checkoutFallbackHint(): string {
+  return sourceMode() === "remote" ? "." : "; otherwise restore the local checkout.";
+}
+
 export function sourceMode(): SourceMode {
   const value = process.env.CONTEXT_SOURCE_MODE?.trim() || "local";
   if (value === "local" || value === "remote" || value === "auto") return value;
@@ -67,7 +72,8 @@ const normalizedSubpath = (subpath: string | undefined) => (subpath ?? "").repla
 
 export interface RemoteDiff { changes: Array<{ status: string; path: string }>; partial?: string }
 export type RepositoryAccess =
-  | { access: "local"; reason?: string }
+  /** `cause` and `reason_code` say why auto mode fell back, without the fallback note. */
+  | { access: "local"; reason?: string; cause?: string; reason_code?: string }
   | { access: "remote"; site: string; repository: string; commit: string; reader: RemoteRepository }
   | { access: "skipped"; reason_code: string; reason: string; next_action?: Readonly<Record<string, unknown>> };
 
@@ -262,6 +268,51 @@ export function createRemoteRepository(client: SourcegraphClient, repository: st
 }
 export type RemoteRepository = ReturnType<typeof createRemoteRepository>;
 
+export type RefHead = { state: "head"; ref: string } | { state: "absent" } | { state: "unverifiable"; reason: string }
+  | { state: "unauthorized"; reason: string };
+const REF_PAGES = 200;
+/** Total refs requests while the catalog is still being prepared (the first one and two retries). */
+const REF_PREPARING_REQUESTS = 3;
+
+/** Whether a full SHA is the head of a branch or tag on the remote, from Sourcegraph's
+ * refs catalog. A catalog still being prepared is retried briefly; one that is
+ * truncated, or that cannot be paged to the end, leaves the commit unverified. */
+export async function remoteRefHead(projectRoot: string, entry: Pick<RepoEntry, "remote" | "ref">,
+  options: { wait?: (seconds: number) => Promise<void> } = {}): Promise<RefHead> {
+  const { resolution, client } = await commandSite(projectRoot);
+  const remote = parseRepositoryRemote(entry.remote);
+  if (!client || !remote) return { state: "unverifiable", reason: "Sourcegraph is not available for this repository." };
+  const wait = options.wait ?? (seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000)));
+  const cursors = new Set<string>();
+  let after: string | undefined;
+  for (let page = 0, requests = 0; page < REF_PAGES;) {
+    let result: Awaited<ReturnType<SourcegraphClient["refs"]>>;
+    try { requests++; result = await client.refs(remote.name, after); }
+    catch (error) {
+      const failed = requestFailure(error);
+      if (failed.status === 401) {
+        if (resolution.state === "ready" && resolution.origin === "authorization") {
+          await forgetSourcegraphToken(projectRoot);
+          return { state: "unauthorized", reason: "Sourcegraph rejected the saved temporary token (expired or revoked)." };
+        }
+        return { state: "unverifiable", reason: "Sourcegraph rejected SOURCEGRAPH_API_TOKEN." };
+      }
+      if (failed.code === "REFS_CATALOG_PREPARING" && requests < REF_PREPARING_REQUESTS) { await wait(Math.min(failed.retryAfter ?? 5, 10)); continue; }
+      return { state: "unverifiable", reason: `Sourcegraph could not list the branches and tags of ${remote.name}: ${failureText(failed)}.` };
+    }
+    const head = result.refs?.find(item => item.commit === entry.ref);
+    if (head) return { state: "head", ref: head.ref ?? head.name ?? "a branch or tag" };
+    if (!result.has_more || !result.next_cursor) {
+      return result.catalog?.truncated ? { state: "unverifiable", reason: `Sourcegraph lists only part of the branches and tags of ${remote.name}.` } : { state: "absent" };
+    }
+    if (cursors.has(result.next_cursor)) break;
+    cursors.add(result.next_cursor);
+    after = result.next_cursor;
+    page++;
+  }
+  return { state: "unverifiable", reason: `The branches and tags of ${remote.name} could not be listed to the end.` };
+}
+
 export interface PrepareOptions { intervalMs?: number; timeoutMs?: number; report?: (line: string) => void }
 
 /** `update --pending` only: make the registered commit readable with a content-only
@@ -325,7 +376,7 @@ export async function repositoryAccess(projectRoot: string, sourceRef: string, e
 
 async function decide(projectRoot: string, entry: RepoEntry, mode: "remote" | "auto", options: { prepare?: PrepareOptions }): Promise<RepositoryAccess> {
   const unavailable = (reason_code: string, reason: string): RepositoryAccess => mode === "auto"
-    ? { access: "local", reason: `${reason} Using the local checkout.` }
+    ? { access: "local", reason: `${reason} Using the local checkout.`, cause: reason, reason_code }
     : { access: "skipped", reason_code, reason };
   // Authorization is one MCP call away, so even auto mode asks for it rather than
   // falling back to a checkout that may not exist; a refused authorization falls back.
@@ -377,7 +428,7 @@ async function decide(projectRoot: string, entry: RepoEntry, mode: "remote" | "a
     if (prepared && !prepared.ready && prepared.unauthorized) return unauthorized();
     if (!prepared?.ready) {
       return unavailable("revision-unavailable", prepared?.reason ?? `Sourcegraph cannot read ${remote.name} at the registered commit ${entry.ref} yet. `
-        + "context update --pending prepares it when the site allows; otherwise restore the local checkout.");
+        + `context update --pending prepares it when the site allows${checkoutFallbackHint()}`);
     }
   }
   return { access: "remote", site: client!.url, repository: remote.name, commit: entry.ref,

@@ -371,6 +371,7 @@ Resume performs registration only unless --configure is explicitly supplied.
     .option("--ref <sha>", "pinned commit/ref; inferred from local HEAD when omitted")
     .option("--local <path>", "local checkout path; may point at a monorepo subdirectory")
     .option("--subpath <dir>", "repo-relative module directory; use with --remote/--ref or a --local repository root")
+    .option("--allow-unverified-ref", "remote/auto source modes: register a commit Sourcegraph cannot confirm (an older commit no branch or tag points at)")
     .option("--format <format>", "output format: json | yaml | table", "table")
     .action(async (namespace: string | undefined, ...args: unknown[]) => {
       const options = actionOptions(...args);
@@ -396,6 +397,7 @@ Resume performs registration only unless --configure is explicitly supplied.
         ...(remote !== undefined ? { remote } : {}),
         ...(ref !== undefined ? { ref } : {}),
         ...(subpath !== undefined ? { subpath } : {}),
+        ...(options.allowUnverifiedRef === true ? { allowUnverifiedRef: true } : {}),
       });
       writeFormatted(options.configure ? { ...result, configuration: await configureRegisteredSources(projectRoot,
         [{ type: "repo", name: `${sourceNamespace.name}/${module}` }]) } : result, format);

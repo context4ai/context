@@ -147,6 +147,13 @@ export function createSourcegraphClient(site: SourcegraphSite, fetchImpl: typeof
       if (offset !== body.length) throw new SourcegraphRequestError("Sourcegraph returned trailing bytes after raw frames", response.status);
       return frames;
     },
+    /** One page of the remote's branches and tags with the commits they point at; independent of indexing. */
+    refs(repository: string, after?: string) {
+      return json<{ refs?: Array<{ name?: string; ref?: string; kind?: string; commit?: string }>; next_cursor?: string; has_more?: boolean;
+        catalog?: { state?: string; truncated?: boolean } }>(send(
+        sourcegraphEndpoint(site.url, `/v1/repo/refs?repo=${encodeURIComponent(repository)}&kind=all&first=100${after ? `&after=${encodeURIComponent(after)}` : ""}`),
+        { headers: headers() }, fetchImpl));
+    },
     /** The state and error of one preparation job, from the repository view; undefined once it is no longer listed. */
     async job(repository: string, jobId: string): Promise<{ state?: string; error?: string } | undefined> {
       const view = await json<{ jobs?: Array<{ job_id?: string; state?: string; error?: string }> }>(send(

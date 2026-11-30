@@ -497,6 +497,16 @@ first and update them in batches, so each review covers related pages:
    its versioned file sources (see "Versioned external content and archived
    collections"), then start one `context update --input` listing all of the batch's `repo:`, `lark:` and `file:` scopes, each
    with its `requirement_ref`. Do not move later batches' registrations early.
+   When another batch follows, add `more_batches: true` to the input: the
+   batch is reviewed, closed and built as usual, but the Route does not ask for
+   a workspace version, so the next batch can start right after the build.
+   Leave it out of the last batch; its Route records the one version (and
+   changelog entry) of the whole refresh. When earlier batches were already
+   committed and the workspace has no `v<version>` tag (for example a
+   workspace inside a larger repository), the default comparison base is
+   `HEAD` and would list only the last batch: run `context version inspect
+   --base <commit before the first batch> --format json` and record with the
+   same `base_ref`, or commit all batches after the version record.
 5. **`--pending` only for one repository-only batch.** `context update
    --pending` covers repositories only and is a write: once it runs, the batch
    cannot be split with `--input` without rolling back. Use it only when the
@@ -536,6 +546,14 @@ say so: `context update` and `verify --format json` return `source_access`
 (each repository's `access`, site, repository and commit, or the reason it was
 skipped or read locally), and in `status` each such source has `access: remote`
 instead of checkout advice. `ready` keeps describing the local checkout.
+A repository outside the update's scope that remote mode cannot read is listed
+in `skipped_sources` only; it is not offered in `expand_scope`. `context source
+add repo --ref <sha>` checks the commit before registering it: in local mode
+the checkout (or its origin, fetched once) must have it; in a remote mode
+Sourcegraph must be able to read it, or a remote branch or tag must point at it
+(then it is registered with an `info` that `context update --pending` can
+prepare it). Otherwise the registration is refused; for an older commit no
+branch or tag points at, rerun with `--allow-unverified-ref`.
 
 **Authorization.** The Sourcegraph MCP server the Agent already uses is the only
 configuration needed. When a command needs a token and has none, it returns a

@@ -124,3 +124,64 @@ test("a pending update prepares an unreadable registered commit on Sourcegraph, 
   expect(fake.requests.filter(item => item.route.includes("prepare"))).toHaveLength(1);
   expect((await readKnowledgeUpdate(root))!.changed_references?.length).toBeGreaterThan(0);
 });
+
+/** Settled knowledge citing one repository, plus a second registration of it that a requirement also targets. */
+async function twoRegistrations() {
+  const root = await initialRevisionKnowledge(roots);
+  const source = join(root, "fixture-source");
+  const registry = join(root, "sources/repo/index.yaml");
+  const parsed = YAML.parse(await readFile(registry, "utf8"));
+  const cited = parsed.sources[0].modules[0];
+  parsed.sources[0].modules.push({ ...cited, name: "other", materializedAt: "sources/repo/20260903/other",
+    git: { ...cited.git, remote: "https://code.example.com/acme/other.git" } });
+  await writeFile(registry, YAML.stringify(parsed));
+  execFileSync("ln", ["-s", source, join(root, "sources/repo/20260903/other")]);
+  const requirementsPath = join(root, "src/indexers.yaml");
+  const requirements = YAML.parse(await readFile(requirementsPath, "utf8"));
+  for (const key of ["target_scope", "evidence_source_scope"]) requirements.requirements[0][key].targets.push({ source_ref: "repo:20260903/other" });
+  await writeFile(requirementsPath, YAML.stringify(requirements));
+  const remote = `${root}-remote`;
+  roots.push(remote);
+  await cp(root, remote, { recursive: true, verbatimSymlinks: true });
+  // Sourcegraph serves the second registration only; the cited repository is not registered there.
+  const fake = await startFakeSourcegraph({ repo: source, repository: "acme/other" });
+  closers.push(fake.close);
+  return { root, remote, fake, other: { requirement_ref: "workspace-knowledge", source_ref: "repo:20260903/other" } };
+}
+
+function useRemote(url: string) {
+  process.env.CONTEXT_SOURCE_MODE = "remote";
+  process.env.SOURCEGRAPH_URL = url;
+  process.env.SOURCEGRAPH_API_TOKEN = "test-token";
+}
+
+test("a cited source outside the update that remote mode cannot read is skipped, not offered for scope expansion", async () => {
+  const { root, remote, fake, other } = await twoRegistrations();
+  expect(await withCommandReadCache(() => beginKnowledgeUpdate(root, { scopes: [other] }))).toMatchObject({ outcome: "update-prepared" });
+  const local = (await readKnowledgeUpdate(root))!;
+  expect(local.outside_scope).toBeUndefined();
+  useRemote(fake.url);
+  const result = await withCommandReadCache(() => beginKnowledgeUpdate(remote, { scopes: [other] }));
+  expect(result).toMatchObject({ outcome: "update-prepared",
+    skipped_sources: [{ source_ref: DOCUMENT_REVISION_SOURCE_REF, reason_code: "repository-not-registered" }] });
+  const update = (await readKnowledgeUpdate(remote))!;
+  expect(update.outside_scope).toBeUndefined();
+  expect(update.expand_scope).toBeUndefined();
+  expect(update.revision).toBe(local.revision);
+});
+
+test("an in-scope source remote mode skips is not offered for scope expansion either", async () => {
+  const { root, remote, fake, other } = await twoRegistrations();
+  // The local equivalent of skipping it: the update without that scope.
+  await withCommandReadCache(() => beginKnowledgeUpdate(root, { scopes: [other] }));
+  const local = (await readKnowledgeUpdate(root))!;
+  useRemote(fake.url);
+  const result = await withCommandReadCache(() => beginKnowledgeUpdate(remote, { scopes: [other, scope] }));
+  expect(result).toMatchObject({ outcome: "update-prepared",
+    skipped_sources: [{ source_ref: DOCUMENT_REVISION_SOURCE_REF, reason_code: "repository-not-registered" }] });
+  expect((result as unknown as { skipped_sources: unknown[] }).skipped_sources).toHaveLength(1);
+  const update = (await readKnowledgeUpdate(remote))!;
+  expect(update.outside_scope).toBeUndefined();
+  expect(update.expand_scope).toBeUndefined();
+  expect(update.revision).toBe(local.revision);
+});

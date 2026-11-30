@@ -119,14 +119,17 @@ workspace targets or the delivery configuration.
       diff instead.
    2. Move only the batch's registrations: rerun `context source add repo` with
       the registered namespace, `--module`, remote or local path and subpath,
-      changing only `--ref <sha>`.
+      changing only `--ref <sha>`. In a remote mode Sourcegraph confirms the
+      commit first; a refusal usually means a mistyped SHA.
    3. Re-capture the batch's changed documents through their normal capture
       Route; for a newer origin version, install it into a new version
       directory and move the registration first, as in the knowledge-updates
       guide's "Versioned external content and archived collections".
    4. Start one `context update --input` naming the batch's repository and
       document scopes, each with its `requirement_ref`; list a source shared by
-      several requirements once per requirement. Use `context update --pending
+      several requirements once per requirement. Add `more_batches: true` when
+      another batch of this run follows, so the version is recorded once,
+      after the last batch. Use `context update --pending
       --format json` instead only when the batch is every pending repository
       and has no documents; it also downloads what it needs.
 
@@ -170,8 +173,13 @@ workspace targets or the delivery configuration.
    fits, place the page in the closest one, deliver the batch, and record a
    structure proposal (before and after, and why) in the PLAN and the result.
    Apply it only after a human confirms, as a separate knowledge-map change.
-11. **Merge each batch.** Record the increasing version and changelog as the
-   workspace requires, then commit only that batch's files and PLAN progress.
+11. **Merge each batch.** Commit only that batch's files and PLAN progress; the
+   last batch also records the run's one increasing version and changelog as
+   the workspace requires (earlier batches ran with `more_batches: true`).
+   Note the commit before the first batch in the PLAN. When earlier batches
+   were committed and the workspace has no `v<version>` tag, inspect with
+   `context version inspect --base <that commit> --format json` and record the
+   version with the same `base_ref`, so the changelog covers every batch.
    Fetch the remote first. If it moved, note the remote commit, rebase, and when
    only the version or changelog conflicts, take the remote's files; then run
    `context version inspect --base <that remote commit> --format json` and record
