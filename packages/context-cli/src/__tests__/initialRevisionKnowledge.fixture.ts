@@ -8,8 +8,8 @@ import { closeProjectWorkspace } from "../project/close.js";
 import { acceptStarterPackageTemplates } from "../project/packageTemplateReview.js";
 import { buildFixturePackages as buildProjectPackages } from "./workspaceVersionDelivery.fixture.js";
 
-export async function prepareRevisionKnowledge(roots: string[]) {
-  const root = await createDocumentRevisionWorkspace(); roots.push(root);
+export async function prepareRevisionKnowledge(roots: string[], workspace: Parameters<typeof createDocumentRevisionWorkspace>[0] = {}) {
+  const root = await createDocumentRevisionWorkspace(workspace); roots.push(root);
   await cp(join(import.meta.dir, "../../../context/templates/package-templates/kb"),
     join(root, "src/package-templates/kb"), { recursive: true });
   const entryPath = join(root, "src/index.ts");
@@ -26,8 +26,8 @@ export async function prepareRevisionKnowledge(roots: string[]) {
   return root;
 }
 
-export async function initialRevisionKnowledge(roots: string[]) {
-  const root = await prepareRevisionKnowledge(roots);
+export async function initialRevisionKnowledge(roots: string[], workspace: Parameters<typeof createDocumentRevisionWorkspace>[0] = {}) {
+  const root = await prepareRevisionKnowledge(roots, workspace);
   await approveCandidates(root, await readCandidateRecords(root));
   await closeProjectWorkspace(root);
   await acceptStarterPackageTemplates({ projectRoot: root });

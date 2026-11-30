@@ -503,3 +503,37 @@ test("verify reports missing local downloads and commits as unchecked, and a del
   expect(deleted.map(issue => issue.code)).toContain("approved-source-region-changed");
   expect(deleted.find(issue => issue.code === "approved-source-region-changed")!.message).toContain("source-file-missing");
 });
+
+test("an explicit update fills a partial clone's old cited contents for history", async () => {
+  const root = await settledKnowledge();
+  const processed = (await baseline(root))[0]!.processed_version;
+  await moveRegistration(root, "src/index.ts", "export const answer = 43;\n");
+  // A partial clone with full history but only the checked-out contents: the old blob is absent.
+  const source = join(root, "fixture-source");
+  execFileSync("git", ["config", "uploadpack.allowFilter", "true"], { cwd: source });
+  execFileSync("git", ["config", "uploadpack.allowAnySHA1InWant", "true"], { cwd: source });
+  const checkout = join(root, "sources/repo/20260903/revision-fixture");
+  await rm(checkout, { recursive: true, force: true });
+  execFileSync("git", ["clone", "-q", "--filter=blob:none", `file://${source}`, checkout]);
+  const oldBlob = () => execFileSync("git", ["-C", checkout, "cat-file", "-e", `${processed}:src/index.ts`],
+    { stdio: "ignore", env: { ...process.env, GIT_NO_LAZY_FETCH: "1" } });
+  expect(oldBlob).toThrow();
+  expect(await beginKnowledgeUpdate(root, { scopes: [scope] })).toMatchObject({ outcome: "update-prepared" });
+  oldBlob();
+  const update = (await readKnowledgeUpdate(root))!;
+  expect(update.reference_evidence!.length).toBeGreaterThan(0);
+  for (const item of update.reference_evidence!) {
+    expect(item.history).toMatchObject({ status: "available", text: "export const answer = 42;", commit: processed });
+    expect(item.suggested?.locator).toEqual({ path: "src/index.ts", quote: "export const answer = 43;" });
+  }
+});
+
+test("an explicit update on a full clone fetches nothing", async () => {
+  const root = await settledKnowledge();
+  await moveRegistration(root, "src/index.ts", "export const answer = 43;\n");
+  const trace = join(root, ".tmp/git-trace.log");
+  process.env.GIT_TRACE = trace;
+  try { expect(await beginKnowledgeUpdate(root, { scopes: [scope] })).toMatchObject({ outcome: "update-prepared" }); }
+  finally { delete process.env.GIT_TRACE; }
+  expect((await readFile(trace, "utf8").catch(() => "")).split("\n").filter(line => line.includes("built-in: git fetch"))).toEqual([]);
+});

@@ -29,6 +29,7 @@ import { uncitedRepositoryChanges, type UncitedChanges } from "./uncitedReposito
 import { collectReferenceEvidence, referenceEvidenceKey, type ReferenceEvidence } from "./articleReferenceObservation.js";
 import { fetchSourceCommits } from "./articleSourceReader.js";
 import { prepareRepositoryContents, type RepositoryContentPreparation } from "./repoContentPrefetch.js";
+import { setVersionDeferral } from "./versionDeferral.js";
 import { recordedSourceAccess, recordedSourceAuthorization, repositoryAccess, sourceMode } from "./remoteSourceAccess.js";
 import { loadSourcesRegistry } from "@c4a/context";
 
@@ -187,9 +188,10 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
       return scope && typeof from === "string"
         ? [{ source_ref: source, from, to: scope.processed_version, cited: new Set(citedPaths(source, articles)) }] : [];
     });
-    // Only `update --pending` uses the network, once and before any read: the new and
-    // processed commits (one shared attempt each), then the cited files' contents that a
-    // partial clone lacks. An explicit update reads what the checkouts already have.
+    // `update --pending` uses the network once, before any read: the new and processed
+    // commits (one shared attempt each), then the cited files' contents that a partial
+    // clone lacks. An explicit update reads the commits the checkouts have; only a partial
+    // clone downloads the processed commit's cited contents for history below.
     const network = options.pending === true;
     let prepared: Awaited<ReturnType<typeof prepareRepositoryContents>> = [];
     let fetchFailures = new Map<string, string>();
@@ -204,14 +206,15 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
     stopOnUnreadableSources(inspected.unresolved, prepared, network, fetchFailures,
       new Map(scopes.map(scope => [scope.source_ref, scope.processed_version])));
     // History is optional evidence: prepare old contents only for citations that need it,
-    // and continue without it when it cannot be downloaded.
-    if (network) await prepareRepositoryContents(projectRoot, localRepoScopes.flatMap(source => {
+    // and continue without it when it cannot be downloaded. An explicit update fills only
+    // partial clones, which fetch missing objects anyway; full clones stay offline.
+    await prepareRepositoryContents(projectRoot, localRepoScopes.flatMap(source => {
       const scope = scopes.find(item => item.source_ref === source);
       const previous = scope ? processedVersionForScope(settled, scope) : undefined;
       const paths = [...new Set(inspected.unresolved.filter(item => item.reference.source_ref === source && item.state !== "unavailable")
         .map(item => item.reference.locator.path))];
       return typeof previous === "string" && paths.length ? [{ source_ref: source, commit: previous, paths }] : [];
-    })).catch(() => []);
+    }), { partialOnly: !network }).catch(() => []);
     const changedPaths = new Set(inspected.unresolved.map(item => item.path));
     const candidates = await Promise.all(cited.filter(article => changedPaths.has(article.path) || article.sections.some(section => section.references.some(reference => reference.source_ref.startsWith("repo-content:"))))
       .map(async article => {
@@ -273,7 +276,11 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
     const request = updateSchema.parse({ ...payload, revision: indexerProtocolDigest(payload) });
     await recordFormatOnlyRelocations(projectRoot, await migrateUnchangedScopeReferences(projectRoot, scopes.map(scope => scope.source_ref)));
     await atomicWriteFile(join(projectRoot, await revisionStoragePath(projectRoot)), `${JSON.stringify(request)}\n`);
+    // The request is written: a later failure must not invite a retry of it.
     markSubmissionState("committed");
+    // Only a started update changes the deferral: until the last batch of a refresh,
+    // every revision leaves the version to it.
+    await setVersionDeferral(projectRoot, input.more_batches === true);
     return { outcome: "update-prepared", revision: request.revision, ...(pendingIssues.length ? { diagnostics: pendingIssues } : {}),
       ...report(),
       next_action: { command: "context status --format json" } };

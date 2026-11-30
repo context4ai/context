@@ -3,6 +3,7 @@ import { productionRequirementsAreCurrent } from "./productionPlanning.js";
 import { readTaskPreparation } from "./taskResumption.js";
 import { inspectRepoContentLinks } from "./repoContentLinks.js";
 import { readApprovedRevision } from "./approvedRevision.js";
+import { versionDeferred } from "./versionDeferral.js";
 import { readKnowledgeUpdate } from "./knowledgeUpdate.js";
 import { observeApprovedRevisionBatch } from "./approvedRevisionBatch.js";
 import { readRevisionDelivery } from "./revisionDelivery.js";
@@ -232,7 +233,7 @@ async function collectProjectStatusSnapshotInternal(
   const observation: ContextWorkflowObservation = {
     versionCurrent: phaseStatus.projectEntryValid && !deferDeliveryChecks ? (await inspectWorkspaceVersion(projectRoot)).current : false,
     maintenanceQueued: maintenanceState.pending.length > 0,
-    versionDeferred: localRevision?.version_deferred === true,
+    versionDeferred: localRevision?.version_deferred === true || await versionDeferred(projectRoot),
     translationRouteSatisfied: phaseStatus.projectEntryValid && !deferDeliveryChecks
       ? await inspectSiteTranslations(projectRoot, packages).then(result => result.route_satisfied, () => false) : true,
     taskPreparation,
@@ -322,6 +323,7 @@ async function collectProjectStatusSnapshotInternal(
   });
   const status: ProjectStatus = {
     ...(sourceUpdate ? { sourceUpdate } : {}),
+    ...(observation.versionDeferred ? { versionDeferred: true as const } : {}),
     repoContent: await inspectRepoContentLinks(projectRoot),
     projectRoot,
     sourceCount: observation.sourceCount,

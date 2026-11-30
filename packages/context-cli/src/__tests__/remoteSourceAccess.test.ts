@@ -213,11 +213,25 @@ test("remote mode skips a repository Sourcegraph cannot serve and auto mode fall
       await expect(read(SOURCE, "a.md", true)).rejects.toMatchObject({ detail: { reason_code: "source-read-failed" } });
       expect(recordedSourceAccess()).toMatchObject([{ source_ref: SOURCE, access: "skipped", reason_code: reason }]);
     });
+    if (reason === "repository-not-registered") {
+      await withCommandReadCache(async () => {
+        await (await registeredArticleSourceReader(root))(SOURCE, "a.md", true).catch(() => undefined);
+        expect(recordedSourceAccess()[0]!.reason).toContain("use auto mode");
+      });
+    }
     remoteMode(fake.url, "auto");
     await withCommandReadCache(async () => {
       expect(await (await registeredArticleSourceReader(root))(SOURCE, "a.md", true)).toContain("changed");
       expect(recordedSourceAccess()).toMatchObject([{ source_ref: SOURCE, access: "local" }]);
+      // Auto mode already falls back; the remote-only hint would be wrong there.
+      expect(recordedSourceAccess()[0]!.reason ?? "").not.toContain("use auto mode");
     });
+    if (reason === "repository-not-registered") {
+      const registry = await loadSourcesRegistry({ rootDir: root });
+      const access = await withCommandReadCache(() => repositoryAccess(root, SOURCE, registry.repos[0]!));
+      expect(access).toMatchObject({ access: "local", reason_code: "repository-not-registered" });
+      expect((access as { cause?: string }).cause).not.toContain("use auto mode");
+    }
     // Status, verification and revisions report an unreadable commit; they never prepare it.
     expect(fake.requests.some(item => item.route.includes("prepare"))).toBe(false);
   }

@@ -30,8 +30,10 @@ const taskFile = ".tmp/context-runtime/indexer/current.json";
 
 test("preparation removes all selected task/maintenance state and retains sources and results", async () => {
   const root = await fixture();
-  const discarded = [taskFile, ".tmp/context-runtime/indexer/Z.json", ".tmp/context-runtime/indexer/a.json", ".tmp/context-runtime/maintenance/current.json", ".tmp/context-runtime/revision/update.json", ".tmp/context-runtime/revision/request.json", ".tmp/context-runtime/lifecycle/candidates.jsonl"];
-  const kept = ["knowledge/page.md", "knowledge/structure.yaml", "sources/lark/body.md", "sources/note/n.md", "sources/sessions/s.md", "src/index.ts", ".tmp/repo/local.ts", ".tmp/work-start-report.md", "dist/page.md"];
+  const discarded = [taskFile, ".tmp/context-runtime/indexer/Z.json", ".tmp/context-runtime/indexer/a.json", ".tmp/context-runtime/maintenance/current.json", ".tmp/context-runtime/revision/update.json", ".tmp/context-runtime/revision/request.json", ".tmp/context-runtime/lifecycle/candidates.jsonl",
+    // A batched refresh's version deferral belongs to the task state; archived review reports do not.
+    ".tmp/context-runtime/version-deferred.json"];
+  const kept = [".tmp/context-runtime/review-archive/2026-11-30T00-00-00-000Z/guides.html", "knowledge/page.md", "knowledge/structure.yaml", "sources/lark/body.md", "sources/note/n.md", "sources/sessions/s.md", "src/index.ts", ".tmp/repo/local.ts", ".tmp/work-start-report.md", "dist/page.md"];
   for (const path of [...discarded, ...kept]) await put(root, path);
   const preview = await prepareWorkspace({ projectRoot: root });
   expect(preview.action).toBe("preview");

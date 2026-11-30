@@ -1,5 +1,6 @@
 import { formatFeedback } from "../lib/cliFeedback.js";
 import type { ProjectStatus } from "./statusTypes.js";
+import { VERSION_DEFERRAL_MESSAGE } from "./versionDeferral.js";
 import { repoContentLinksNeedRepair } from "./repoContentLinks.js";
 
 export function formatProjectStatus(status: ProjectStatus, options: { full?: boolean } = {}): string {
@@ -56,6 +57,7 @@ export function formatProjectStatus(status: ProjectStatus, options: { full?: boo
         ? [`- execution mode: ${status.executionMode.mode} (${status.executionMode.scope})`]
         : []),
       `- sources: ${status.readySources}/${status.sourceCount} ready`,
+      ...(status.versionDeferred ? [`- version: deferred to the last batch of a refresh. ${VERSION_DEFERRAL_MESSAGE}`] : []),
       ...(status.sourceUpdate?.issues.length ? [`- source updates: ${status.sourceUpdate.state} (${status.sourceUpdate.issues.map(issue => `${issue.source_ref ?? "workspace"}: ${issue.reason_code}`).join("; ")}); select scope with \`context update --schema --format json\``] : []),
       `- draft candidates: ${status.draftCandidates}`,
       `- approved pages: ${status.approvedPages}`,

@@ -199,11 +199,16 @@ export async function suggestedCitation(projectRoot: string, reference: ArticleS
     : `the old text now maps to lines ${suggested.start_line}-${suggested.end_line}`;
 }
 
-export interface RemovedCitation { section_id: string; source_ref: string; path: string; start_line: number; end_line: number }
+export interface RemovedCitation {
+  section_id: string; source_ref: string; path: string; start_line: number; end_line: number;
+  /** The section still cites this file of the same source, at other lines or with other text. */
+  same_file?: true; current_lines?: Array<{ start_line: number; end_line: number }>;
+}
 
 /** Earlier citations a revision no longer carries. A citation is kept when its section
  * still cites the same source and file with the same content digest, so a line move in
- * the same file is kept; the same text from another file or source is not. */
+ * the same file is kept; the same text from another file or source is not. One whose
+ * section still cites the same file with other content is marked `same_file`. */
 export function removedCitations(previous: ArticleStructureEntry["sections"], next: ArticleStructureEntry["sections"]): RemovedCitation[] {
   const removed: RemovedCitation[] = [];
   for (const section of previous) {
@@ -211,8 +216,12 @@ export function removedCitations(previous: ArticleStructureEntry["sections"], ne
     for (const reference of section.references) {
       const kept = current.some(item => item.source_ref === reference.source_ref &&
         item.locator.path === reference.locator.path && item.content_digest === reference.content_digest);
-      if (!kept) removed.push({ section_id: section.id, source_ref: reference.source_ref, path: reference.locator.path,
-        start_line: reference.locator.start_line, end_line: reference.locator.end_line });
+      if (kept) continue;
+      const sameFile = current.filter(item => item.source_ref === reference.source_ref && item.locator.path === reference.locator.path);
+      removed.push({ section_id: section.id, source_ref: reference.source_ref, path: reference.locator.path,
+        start_line: reference.locator.start_line, end_line: reference.locator.end_line,
+        ...(sameFile.length ? { same_file: true as const,
+          current_lines: sameFile.map(item => ({ start_line: item.locator.start_line, end_line: item.locator.end_line })) } : {}) });
     }
   }
   return removed;
@@ -226,4 +235,4 @@ export function citationNotes(removed: readonly RemovedCitation[], reminders: re
     ...(reminders.length ? { reference_warnings: [...reminders], reference_warning_instruction: REFERENCE_REMINDER_NOTE } : {}) };
 }
 
-export const REMOVED_CITATIONS_NOTE = "These earlier citations are no longer in their sections. If you meant to replace or remove them, nothing needs doing; otherwise repeat each with its earlier lines to keep that evidence.";
+export const REMOVED_CITATIONS_NOTE = "These earlier citations are no longer in their sections. An entry with same_file: true is normally fine as is: the section still cites that file (current_lines), just at other lines or with other text. For the others, if you meant to replace or remove them, nothing needs doing; otherwise repeat each with its earlier lines to keep that evidence.";

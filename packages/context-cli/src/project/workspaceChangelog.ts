@@ -1,3 +1,4 @@
+import { VERSION_DEFERRAL_FILE } from "./versionDeferral.js";
 import { atomicWriteFile } from "../lib/atomicWrite.js";
 import { workspaceVersionComparison } from "./workspaceVersionComparison.js";
 import { createHash } from "node:crypto";
@@ -168,6 +169,8 @@ export async function recordWorkspaceVersion(root: string, value: unknown) {
     try { if (!descriptionOnly) await writeWorkspaceVersionCheckpoint(root, entry.version, status.content_digest, status.snapshot_format); }
     catch { /* The durable version is committed; a disposable cache cannot undo it. */ }
     if (!descriptionOnly) await rm(join(root, ".tmp/context-runtime/format-only-update.json"), { force: true }).catch(() => undefined);
+    // A recorded version ends any deferral of a batched refresh.
+    if (!descriptionOnly) await rm(join(root, VERSION_DEFERRAL_FILE), { force: true }).catch(() => undefined);
     return { version: entry.version, ...(descriptionOnly ? { outcome: "description-updated" as const } : {}), next_action: { command: "context status --format json" } };
   });
 }

@@ -63,10 +63,13 @@ async function missingObjects(root: string, commit: string, paths: readonly stri
 
 
 /** Download the contents of cited files that a partial clone has not fetched yet.
- * Only `update --pending` calls this; status, verify and production reads stay local.
+ * `update --pending` calls this for every checkout; an explicit update, with
+ * `partialOnly`, for partial clones only. Status, verify and production reads stay local.
  * Objects are added to the Git object store; the checkout and its files are unchanged. */
 export async function prepareRepositoryContents(projectRoot: string,
-  requests: ReadonlyArray<{ source_ref: string; commit?: string; paths: readonly string[] }>): Promise<RepositoryContentPreparation[]> {
+  requests: ReadonlyArray<{ source_ref: string; commit?: string; paths: readonly string[] }>,
+  options: { partialOnly?: boolean } = {}): Promise<RepositoryContentPreparation[]> {
+  if (!requests.some(request => request.paths.length)) return [];
   const registry = await loadSourcesRegistry({ rootDir: projectRoot });
   const results: RepositoryContentPreparation[] = [];
   for (const request of requests) {
@@ -74,6 +77,10 @@ export async function prepareRepositoryContents(projectRoot: string,
     const located = await registeredRepository(projectRoot, registry, request.source_ref);
     if (!located) continue;
     const { root } = located;
+    // Partial clones only: a full clone has every object and never reaches the network here.
+    // Otherwise the promisor remote is looked up only when objects are missing.
+    const promisor = options.partialOnly ? await promisorRemote(root) : undefined;
+    if (options.partialOnly && !promisor) continue;
     const commit = request.commit ?? located.ref;
     if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(commit)) continue;
     const commitLocal = await git(root, ["cat-file", "-e", `${commit}^{commit}`]).then(() => true, () => false);
@@ -82,7 +89,7 @@ export async function prepareRepositoryContents(projectRoot: string,
     const missing = await missingObjects(root, commit, paths);
     const result: RepositoryContentPreparation = { source_ref: request.source_ref, commit, missing: missing.length, unresolved: missing.length };
     if (missing.length) {
-      const remote = await promisorRemote(root);
+      const remote = promisor ?? await promisorRemote(root);
       if (!remote) result.reason = "the checkout is not a partial clone, so Git cannot download the missing contents on its own";
       else {
         try {

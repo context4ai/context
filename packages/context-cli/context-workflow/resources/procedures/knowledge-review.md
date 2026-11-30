@@ -28,7 +28,13 @@ Without explicit session-managed authority, open the report returned by the
 Route and request confirmation or revision notes through the host user-question
 tool. When the CLI cannot open it (for example without a graphical
 session), follow `open_next`: open the same report path the same way after each
-regeneration, so the reader's READ marks carry over to unchanged pages. Follow the selected knowledge-review dialogue to distinguish feedback,
+regeneration, so the reader's READ marks carry over to unchanged pages. When the
+host can open the file, open it directly; when it can open only HTTP addresses, a
+read-only local server for the report directory is fine, at the same URL each time. When the task
+completes, its reports move to `.tmp/context-runtime/review-archive/<time>/`
+(the newest five are kept), so a reviewed report stays readable afterwards;
+this is separate from the copy of an applied report kept in `.tmp/review-reports/`. A
+rolled-back task discards its reports instead. Follow the selected knowledge-review dialogue to distinguish feedback,
 approval and approval-after-repair. Keep the exact report reference, presented
 scope and user intent in this conversation. The HTML contains reading progress
 and plain revision notes, not approval authority. Normal explicit confirmation

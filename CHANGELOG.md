@@ -2,6 +2,15 @@
 
 All notable changes to Context are documented here.
 
+## 0.7.109 - 2026-11-30
+
+- The review report guidance (`open_next` and the knowledge-review procedure) allows a read-only local HTTP server for the report directory when the host can open only HTTP addresses; a host that can open files still opens the report file directly.
+- When a task completes, its review reports are moved to `.tmp/context-runtime/review-archive/<completion time>/` instead of being deleted; the five newest archives are kept.
+- Each `removed_citations` entry whose section still cites the same file of the same source (at other lines or with other text) is marked `same_file: true` with its `current_lines`; such entries normally need nothing. The mark appears in revision previews, submission receipts and the task completion summary.
+- In `remote` mode, a repository skipped because it is not registered on Sourcegraph says how to read it after all: use `auto` mode, or register the repository on Sourcegraph. The skip itself is unchanged.
+- While a refresh runs in batches (`more_batches: true`), a standalone revision between batches also leaves the workspace version to the last batch; `context status` reports `version_deferred` meanwhile. The last batch's update (without `more_batches`), `context version record` or `context task prepare` ends the deferral; without a batched refresh, revisions record their version as before.
+- `context update --input` on a partial clone (a checkout with a promisor remote) downloads the cited files' contents at the processed commit, as `--pending` does since 0.7.95, so changed citations come with history evidence and suggested locations. This may use the network for partial clones; full clones are unchanged and never fetch.
+
 ## 0.7.108 - 2026-11-30
 
 - A refresh of several registered sources in batches records the workspace version once. Add `more_batches: true` to the `context update --input` of every batch but the last: that batch is reviewed, closed and built as usual, but its Route does not ask for a version, so the next batch can start right after the build; the last batch records the one version and changelog entry. When earlier batches were committed and the workspace has no `v<version>` tag, the guidance has the last batch inspect and record the version against the commit before the first batch (`context version inspect --base <commit>`).

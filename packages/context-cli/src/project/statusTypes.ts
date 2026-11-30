@@ -66,6 +66,8 @@ export interface DocumentSourceStatus {
 }
 
 export interface ProjectStatus {
+  /** A batched refresh (more_batches) leaves the workspace version to its last batch. */
+  versionDeferred?: true;
   sourceUpdate?: Awaited<ReturnType<typeof import("./pendingSourceUpdates.js").inspectPendingSourceUpdates>>;
   repoContent?: import("./repoContentLinks.js").RepoContentLinkResult[];
   projectRoot: string;

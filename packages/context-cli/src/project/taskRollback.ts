@@ -179,7 +179,7 @@ export async function finishTaskRollback(projectRoot: string) {
         next: "context status --format json" };
     }
     const { clearCompletedLifecycle } = await import("./lifecycleCleanup.js");
-    await clearCompletedLifecycle(projectRoot, { discardUnfinishedProduction: true });
+    await clearCompletedLifecycle(projectRoot, { discardUnfinishedProduction: true, archiveReview: false });
     return { action: "finished", next: "context status --format json" };
   });
 }
