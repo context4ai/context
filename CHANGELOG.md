@@ -2,6 +2,10 @@
 
 All notable changes to Context are documented here.
 
+## Unreleased
+
+- The review report guidance (`open_next` and the knowledge-review procedure) allows a read-only local HTTP server for the report directory when the host can open only HTTP addresses; a host that can open files still opens the report file directly.
+
 ## 0.7.108 - 2026-11-30
 
 - A refresh of several registered sources in batches records the workspace version once. Add `more_batches: true` to the `context update --input` of every batch but the last: that batch is reviewed, closed and built as usual, but its Route does not ask for a version, so the next batch can start right after the build; the last batch records the one version and changelog entry. When earlier batches were committed and the workspace has no `v<version>` tag, the guidance has the last batch inspect and record the version against the commit before the first batch (`context version inspect --base <commit>`).

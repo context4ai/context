@@ -57,4 +57,4 @@ export async function openLocalFile(path: string): Promise<{ opened: boolean; er
 
 /** Reading marks live in browser storage per origin, so every round must open
  * the same file the same way; a server on a fresh port starts unread. */
-export const REPORT_OPEN_FALLBACK = "Open absolute_path (or file_url) with the host's browser-open capability. Reopen this same path the same way after each regeneration so READ marks carry over; do not serve it from a temporary HTTP server on a new port.";
+export const REPORT_OPEN_FALLBACK = "Open absolute_path (or file_url) with the host's browser-open capability. Reopen this same path the same way after each regeneration so READ marks carry over. When the host can open only HTTP URLs, serve the report directory read-only from a local server and keep using the same URL.";
