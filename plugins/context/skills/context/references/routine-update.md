@@ -114,7 +114,8 @@ workspace targets or the delivery configuration.
    knowledge-updates guide, "Refresh several registered sources", step 4):
    1. Fetch and check out each of the batch's repositories at its new commit in
       a shallow or partial clone, keeping the processed commit available:
-      `--input` reads only what the checkout already has. Skip this for a
+      `--input` reads only what the checkout already has (a partial clone also
+      downloads the processed commit's cited contents). Skip this for a
       repository read from Sourcegraph; size its change with the Sourcegraph
       diff instead.
    2. Move only the batch's registrations: rerun `context source add repo` with

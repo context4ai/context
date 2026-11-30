@@ -207,14 +207,15 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
     stopOnUnreadableSources(inspected.unresolved, prepared, network, fetchFailures,
       new Map(scopes.map(scope => [scope.source_ref, scope.processed_version])));
     // History is optional evidence: prepare old contents only for citations that need it,
-    // and continue without it when it cannot be downloaded.
-    if (network) await prepareRepositoryContents(projectRoot, localRepoScopes.flatMap(source => {
+    // and continue without it when it cannot be downloaded. An explicit update fills only
+    // partial clones, which fetch missing objects anyway; full clones stay offline.
+    await prepareRepositoryContents(projectRoot, localRepoScopes.flatMap(source => {
       const scope = scopes.find(item => item.source_ref === source);
       const previous = scope ? processedVersionForScope(settled, scope) : undefined;
       const paths = [...new Set(inspected.unresolved.filter(item => item.reference.source_ref === source && item.state !== "unavailable")
         .map(item => item.reference.locator.path))];
       return typeof previous === "string" && paths.length ? [{ source_ref: source, commit: previous, paths }] : [];
-    })).catch(() => []);
+    }), { partialOnly: !network }).catch(() => []);
     const changedPaths = new Set(inspected.unresolved.map(item => item.path));
     const candidates = await Promise.all(cited.filter(article => changedPaths.has(article.path) || article.sections.some(section => section.references.some(reference => reference.source_ref.startsWith("repo-content:"))))
       .map(async article => {

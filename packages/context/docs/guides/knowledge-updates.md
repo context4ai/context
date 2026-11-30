@@ -488,8 +488,9 @@ first and update them in batches, so each review covers related pages:
    pages in groups.
 4. **Run one batch at a time.** Context keeps one active update. When a batch
    starts, fetch and check out its repositories at the target commits with the
-   cited files' contents available (`--input` reads only what the checkout has;
-   keep the processed commit available for history), move only this batch's
+   cited files' contents available (`--input` reads only what the checkout has,
+   except that a partial clone downloads the processed commit's cited contents
+   for history evidence; keep the processed commit available), move only this batch's
    registrations (`context source add repo` changing only `--ref`; register a
    checkout kept outside the workspace through a workspace-relative alias such
    as `.tmp/repo/<name>`, as `context source restore` does, not an absolute
