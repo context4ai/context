@@ -57,6 +57,9 @@ const SOURCE_PATH_FIELD_ALLOWED_FIELDS = new Set([
   // Internal boolean controlling selected-source read extent, not a path value
   // or an Agent-facing output field.
   "whole_file",
+  // Removed-citation flag: true when the section still cites the same source
+  // file; a boolean beside the existing path field, not a path value.
+  "same_file",
   "tmpPath", "workspace_root", "workspaceDir", "workspaceRoot",
 ]);
 const SOURCE_AUDITED_PATH_FIELDS = PATH_FIELD_INVENTORY.map((entry) => entry.field)
