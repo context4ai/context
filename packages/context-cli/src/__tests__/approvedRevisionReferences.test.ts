@@ -185,6 +185,25 @@ test("removed citations match by source, file and content, not by text alone", (
   expect(removedCitations([{ id: "s", references: [a] }], [{ id: "s", references: [other] }]).map(item => item.path)).toEqual(["a.md"]);
   // Citations of a removed section are listed too.
   expect(removedCitations(previous, [])).toHaveLength(2);
+  expect(removedCitations(previous, []).some(item => item.same_file)).toBe(false);
+});
+
+test("a removed citation whose section still cites the same file is marked same_file", () => {
+  const text = "# Note\nFirst\nSecond\nThird\n";
+  const changed = "# Note\nFirst changed\nSecond\nThird\n";
+  const first = createArticleSourceReference("note:20260912/a", { path: "a.md", start_line: 2, end_line: 2 }, text);
+  const second = createArticleSourceReference("note:20260912/a", { path: "a.md", start_line: 3, end_line: 3 }, text);
+  const firstChanged = createArticleSourceReference("note:20260912/a", { path: "a.md", start_line: 2, end_line: 2 }, changed);
+  const otherFile = createArticleSourceReference("note:20260912/a", { path: "b.md", start_line: 2, end_line: 2 }, text);
+  const previous = [{ id: "s", references: [first] }];
+  // The same file at other lines.
+  expect(removedCitations(previous, [{ id: "s", references: [second] }])).toEqual([{ section_id: "s", source_ref: "note:20260912/a",
+    path: "a.md", start_line: 2, end_line: 2, same_file: true, current_lines: [{ start_line: 3, end_line: 3 }] }]);
+  // The same lines with changed text.
+  expect(removedCitations(previous, [{ id: "s", references: [firstChanged] }])[0]).toMatchObject({ same_file: true, current_lines: [{ start_line: 2, end_line: 2 }] });
+  // Really removed, or moved to another file: not marked.
+  expect(removedCitations(previous, [{ id: "s", references: [] }])[0]).not.toHaveProperty("same_file");
+  expect(removedCitations(previous, [{ id: "s", references: [otherFile] }])[0]).not.toHaveProperty("same_file");
 });
 
 test("suggested locators submit as new citations, never as another earlier citation", async () => {
