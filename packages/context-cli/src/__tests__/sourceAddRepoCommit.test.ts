@@ -47,25 +47,70 @@ test("a commit neither the checkout nor its origin has is rejected; one only ori
   git(checkout, "cat-file", "-e", `${second}^{commit}`);
 });
 
-test("remote mode asks Sourcegraph about the commit and gives no checkout advice", async () => {
-  const { upstream, projectRoot, first, second } = await fixture();
-  const fake = await startFakeSourcegraph({ repo: upstream, repository: "acme/widgets", unobserved: new Set([second]) });
-  cleanups.push(fake.close);
+function remoteMode(url: string | undefined) {
   process.env.CONTEXT_SOURCE_MODE = "remote";
-  process.env.SOURCEGRAPH_URL = fake.url;
-  process.env.SOURCEGRAPH_API_TOKEN = "test-token";
-  const add = (module: string, ref: string, remote = "https://code.example.com/acme/widgets.git") => withCommandReadCache(() =>
-    addRepoSource({ projectRoot, namespace: "20260101", module, remote, ref }));
+  if (url) { process.env.SOURCEGRAPH_URL = url; process.env.SOURCEGRAPH_API_TOKEN = "test-token"; }
+}
+const registered = async (projectRoot: string) => readFile(join(projectRoot, "sources/repo/index.yaml"), "utf8").catch(() => "");
+
+test("remote mode registers a commit Sourcegraph can read or a remote branch or tag points at, and refuses others", async () => {
+  const { upstream, projectRoot, first, second } = await fixture();
+  const unknown = "1234567890123456789012345678901234567890";
+  const fake = await startFakeSourcegraph({ repo: upstream, repository: "acme/widgets", unobserved: new Set([second]),
+    refs: [{ name: "v1", kind: "tag", commit: "0".repeat(40) }, { name: "old", kind: "branch", commit: "1".repeat(40) },
+      { name: "feature", kind: "branch", commit: second }] });
+  cleanups.push(fake.close);
+  remoteMode(fake.url);
+  const add = (module: string, ref: string, extra: { allowUnverifiedRef?: boolean } = {}) => withCommandReadCache(() =>
+    addRepoSource({ projectRoot, namespace: "20260101", module, remote: "https://code.example.com/acme/widgets.git", ref, ...extra }));
   const readable = await add("readable", first);
   expect(readable).not.toHaveProperty("warning");
+  expect(readable).not.toHaveProperty("info");
   expect(readable.status).toMatchObject({ access: "remote", agent_hints: [] });
-  // A commit Sourcegraph has not observed may be unprepared or may not exist: a warning, not a rejection.
-  const unseen = await add("unseen", second);
-  expect(unseen.source.git.ref).toBe(second);
-  expect(unseen.warning).toContain("has not been observed or prepared yet, or it does not exist");
-  expect(unseen.status.agent_hints).toEqual([]);
-  expect(JSON.stringify(unseen.status)).not.toMatch(/local path|recovery-plan|checkout-required/u);
-  const unregistered = await add("unregistered", first, "https://code.example.com/acme/other.git");
-  expect(unregistered.warning).toContain("not registered");
-  expect(unregistered.status.diagnostics).toEqual([expect.stringContaining("not read in remote mode")]);
+  // Not readable yet, but the head of a branch on the remote (found on a later refs page).
+  const head = await add("head", second);
+  expect(head.info).toContain("is the head of refs/heads/feature");
+  expect(head).not.toHaveProperty("warning");
+  expect(JSON.stringify(head.status)).not.toMatch(/local path|recovery-plan|checkout-required/u);
+  // Neither: refused, and the registry is unchanged.
+  const before = await registered(projectRoot);
+  const refused = await add("typo", unknown).catch((error: { message: string; detail?: Record<string, unknown> }) => error);
+  expect(refused).toMatchObject({ detail: { reason_code: "source-ref-unverified" } });
+  expect((refused as { message: string }).message).toContain(`Sourcegraph cannot confirm commit ${unknown}`);
+  expect(String((refused as unknown as { detail: { next: string } }).detail.next)).toContain("--allow-unverified-ref");
+  expect(JSON.stringify(refused)).not.toMatch(/recovery-plan|checkout/u);
+  expect(await registered(projectRoot)).toBe(before);
+  // Explicitly allowed: registered with a warning.
+  const allowed = await add("older", unknown, { allowUnverifiedRef: true });
+  expect(allowed.source.git.ref).toBe(unknown);
+  expect(allowed.warning).toContain("registered as requested");
+  expect(await registered(projectRoot)).toContain("older");
+});
+
+test("a tag head is accepted; a refs catalog still preparing is retried briefly, then the commit is refused", async () => {
+  const { upstream, projectRoot, second } = await fixture();
+  const tagged = await startFakeSourcegraph({ repo: upstream, repository: "acme/widgets", unobserved: new Set([second]),
+    refs: [{ name: "v2", kind: "tag", commit: second }], refsPreparing: 1 });
+  cleanups.push(tagged.close);
+  remoteMode(tagged.url);
+  const add = (module: string) => withCommandReadCache(() =>
+    addRepoSource({ projectRoot, namespace: "20260101", module, remote: "https://code.example.com/acme/widgets.git", ref: second }));
+  expect((await add("tagged")).info).toContain("refs/tags/v2");
+  const preparing = await startFakeSourcegraph({ repo: upstream, repository: "acme/widgets", unobserved: new Set([second]),
+    refs: [{ name: "v2", kind: "tag", commit: second }], refsPreparing: 10 });
+  cleanups.push(preparing.close);
+  remoteMode(preparing.url);
+  await expect(add("preparing")).rejects.toThrow("REFS_CATALOG_PREPARING");
+  expect(preparing.requests.filter(item => item.route === "/v1/repo/refs")).toHaveLength(3);
+  expect(await registered(projectRoot)).not.toContain("preparing");
+});
+
+test("without a token remote mode refuses and reports the authorization step", async () => {
+  const { projectRoot, first } = await fixture();
+  remoteMode(undefined);
+  const error = await withCommandReadCache(() => addRepoSource({ projectRoot, namespace: "20260101", module: "widgets",
+    remote: "https://code.example.com/acme/widgets.git", ref: first })).catch((value: { detail?: Record<string, unknown> }) => value);
+  expect(error).toMatchObject({ detail: { reason_code: "source-ref-unverified",
+    source_authorization: { next_action: { mcp_tool: "authorize_cli" } }, next_action: { mcp_tool: "authorize_cli" } } });
+  expect(await registered(projectRoot)).not.toContain("widgets");
 });

@@ -262,6 +262,35 @@ export function createRemoteRepository(client: SourcegraphClient, repository: st
 }
 export type RemoteRepository = ReturnType<typeof createRemoteRepository>;
 
+export type RefHead = { state: "head"; ref: string } | { state: "absent" } | { state: "unverifiable"; reason: string };
+const REF_PAGES = 200;
+
+/** Whether a full SHA is the head of a branch or tag on the remote, from Sourcegraph's
+ * refs catalog. A catalog still being prepared is retried briefly, then left unverified. */
+export async function remoteRefHead(projectRoot: string, entry: Pick<RepoEntry, "remote" | "ref">,
+  options: { wait?: (seconds: number) => Promise<void>; attempts?: number } = {}): Promise<RefHead> {
+  const { client } = await commandSite(projectRoot);
+  const remote = parseRepositoryRemote(entry.remote);
+  if (!client || !remote) return { state: "unverifiable", reason: "Sourcegraph is not available for this repository." };
+  const wait = options.wait ?? (seconds => new Promise(resolve => setTimeout(resolve, seconds * 1000)));
+  let after: string | undefined;
+  for (let page = 0, preparing = 0; page < REF_PAGES;) {
+    let result: Awaited<ReturnType<SourcegraphClient["refs"]>>;
+    try { result = await client.refs(remote.name, after); }
+    catch (error) {
+      const failed = requestFailure(error);
+      if (failed.code === "REFS_CATALOG_PREPARING" && ++preparing < (options.attempts ?? 3)) { await wait(Math.min(failed.retryAfter ?? 5, 10)); continue; }
+      return { state: "unverifiable", reason: `Sourcegraph could not list the branches and tags of ${remote.name}: ${failureText(failed)}.` };
+    }
+    const head = result.refs?.find(item => item.commit === entry.ref);
+    if (head) return { state: "head", ref: head.ref ?? head.name ?? "a branch or tag" };
+    if (!result.has_more || !result.next_cursor) return { state: "absent" };
+    after = result.next_cursor;
+    page++;
+  }
+  return { state: "unverifiable", reason: `${remote.name} has more branches and tags than Context checks.` };
+}
+
 export interface PrepareOptions { intervalMs?: number; timeoutMs?: number; report?: (line: string) => void }
 
 /** `update --pending` only: make the registered commit readable with a content-only

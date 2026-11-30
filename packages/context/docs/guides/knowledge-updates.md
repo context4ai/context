@@ -543,10 +543,12 @@ skipped or read locally), and in `status` each such source has `access: remote`
 instead of checkout advice. `ready` keeps describing the local checkout.
 A repository outside the update's scope that remote mode cannot read is listed
 in `skipped_sources` only; it is not offered in `expand_scope`. `context source
-add repo --ref <sha>` checks the commit: in local mode the checkout (or its
-origin, fetched once) must have it; in a remote mode Sourcegraph is asked, and a
-commit it cannot see yet gets a `warning`, because Sourcegraph answers the same
-for a commit not prepared yet and one that does not exist.
+add repo --ref <sha>` checks the commit before registering it: in local mode
+the checkout (or its origin, fetched once) must have it; in a remote mode
+Sourcegraph must be able to read it, or a remote branch or tag must point at it
+(then it is registered with an `info` that `context update --pending` can
+prepare it). Otherwise the registration is refused; for an older commit no
+branch or tag points at, rerun with `--allow-unverified-ref`.
 
 **Authorization.** The Sourcegraph MCP server the Agent already uses is the only
 configuration needed. When a command needs a token and has none, it returns a

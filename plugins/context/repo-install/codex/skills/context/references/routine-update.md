@@ -119,7 +119,8 @@ workspace targets or the delivery configuration.
       diff instead.
    2. Move only the batch's registrations: rerun `context source add repo` with
       the registered namespace, `--module`, remote or local path and subpath,
-      changing only `--ref <sha>`.
+      changing only `--ref <sha>`. In a remote mode Sourcegraph confirms the
+      commit first; a refusal usually means a mistyped SHA.
    3. Re-capture the batch's changed documents through their normal capture
       Route; for a newer origin version, install it into a new version
       directory and move the registration first, as in the knowledge-updates

@@ -30,6 +30,9 @@ export interface FakeSourcegraphOptions {
   trailing?: boolean;
   /** Blob answers that name another commit. */
   otherCommit?: string;
+  /** Remote branches and tags for the refs catalog; `refsPreparing` answers REFS_CATALOG_PREPARING that many times first. */
+  refs?: Array<{ name: string; kind: "branch" | "tag"; commit: string }>;
+  refsPreparing?: number;
   /** One-time codes: a token answer or an error answer. */
   codes?: Map<string, { token: string } | { status: number; code: string }>;
 }
@@ -40,6 +43,8 @@ export async function startFakeSourcegraph(options: FakeSourcegraphOptions) {
   const requests: FakeRequest[] = [];
   const pendingPolls = new Map<string, number>();
   const jobs: Array<{ job_id: string; state: string; error?: string }> = [];
+  let refsPreparing = options.refsPreparing ?? 0;
+  let refsCursor: string | null = null;
   const git = (args: string[], input?: string) => execFileSync("git", ["-C", options.repo, ...args], { maxBuffer: 1 << 26, ...(input ? { input } : {}) });
   const tryGit = (args: string[]) => { try { return git(args); } catch { return undefined; } };
   const groupOf = (path: string) => options.groups?.find(group => path === group || path.startsWith(`${group}/`));
@@ -150,6 +155,13 @@ export async function startFakeSourcegraph(options: FakeSourcegraphOptions) {
         ...(start + first < listed.length ? { NextCursor: String(start + first) } : {}) });
         },
     "/v1/repo/availability": (_body, _revision, response) => json(response, { name: options.repository, jobs }),
+    "/v1/repo/refs": (_body, _revision, response) => {
+      if (refsPreparing > 0) { refsPreparing--; return error(response, 503, "REFS_CATALOG_PREPARING", {}, { "Retry-After": "1" }); }
+      const start = Number(refsCursor ?? 0);
+      const all = (options.refs ?? []).map(item => ({ ...item, ref: `refs/${item.kind === "tag" ? "tags" : "heads"}/${item.name}` }));
+      return json(response, { repo: options.repository, refs: all.slice(start, start + 2), has_more: start + 2 < all.length,
+        ...(start + 2 < all.length ? { next_cursor: String(start + 2) } : {}) });
+    },
     "/api/admin/v1/repo/prepare": (body, revision, response) => {
       const prepare = options.prepare ?? { polls: 1 };
       if ("code" in prepare) return error(response, prepare.status, prepare.code, prepare.detail ? { Detail: prepare.detail } : {},
@@ -179,6 +191,7 @@ export async function startFakeSourcegraph(options: FakeSourcegraphOptions) {
       ?? ["search", "read", "diff", "diff-metadata", "blob", "blobs", "scope-availability", "directories", "prepare-content"] });
     if (url.searchParams.get("repo") !== options.repository) return error(response, 404, "REPOSITORY_NOT_FOUND");
     const revision = String(body?.Revision ?? body?.commit ?? "");
+    refsCursor = url.searchParams.get("after");
     const route = routes[url.pathname];
     if (route) return route(body ?? {}, revision, response);
     return error(response, 404, "NOT_FOUND");
