@@ -276,10 +276,11 @@ export async function beginKnowledgeUpdate(projectRoot: string, value: unknown, 
     const request = updateSchema.parse({ ...payload, revision: indexerProtocolDigest(payload) });
     await recordFormatOnlyRelocations(projectRoot, await migrateUnchangedScopeReferences(projectRoot, scopes.map(scope => scope.source_ref)));
     await atomicWriteFile(join(projectRoot, await revisionStoragePath(projectRoot)), `${JSON.stringify(request)}\n`);
+    // The request is written: a later failure must not invite a retry of it.
+    markSubmissionState("committed");
     // Only a started update changes the deferral: until the last batch of a refresh,
     // every revision leaves the version to it.
     await setVersionDeferral(projectRoot, input.more_batches === true);
-    markSubmissionState("committed");
     return { outcome: "update-prepared", revision: request.revision, ...(pendingIssues.length ? { diagnostics: pendingIssues } : {}),
       ...report(),
       next_action: { command: "context status --format json" } };

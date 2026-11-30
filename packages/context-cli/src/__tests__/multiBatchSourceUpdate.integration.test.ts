@@ -7,7 +7,7 @@ import YAML from "yaml";
 import { DOCUMENT_REVISION_SOURCE_REF } from "./projectDocumentRevisionV074.fixture.js";
 import { completeCurrentIndexerAction } from "./knowledgeMapReview.fixture.js";
 import { approveCandidates } from "./projectDocumentRevisionStages.fixture.js";
-import { beginKnowledgeUpdate } from "../project/knowledgeUpdate.js";
+import { beginKnowledgeUpdate, readKnowledgeUpdate } from "../project/knowledgeUpdate.js";
 import { completeApprovedRevision, prepareApprovedRevision, readApprovedRevision } from "../project/approvedRevision.js";
 import { readCandidateRecords } from "../project/candidateLedger.js";
 import { closeProjectWorkspace } from "../project/close.js";
@@ -98,6 +98,14 @@ test("status shows the deferral, and an update that is skipped or fails leaves i
   const status = await collectProjectStatus(root);
   expect(status.versionDeferred).toBe(true);
   expect(formatProjectStatus(status)).toContain("deferred to the last batch");
+  // The summary JSON of `context status --format json` says so too.
+  const { runProjectStatusCommand } = await import("../project/statusCommand.js");
+  const written: string[] = [];
+  const write = process.stdout.write.bind(process.stdout);
+  process.stdout.write = ((chunk: string | Uint8Array) => { written.push(String(chunk)); return true; }) as typeof process.stdout.write;
+  try { await runProjectStatusCommand({ cwd: root, format: "json", view: "summary" }); }
+  finally { process.stdout.write = write; }
+  expect(JSON.parse(written.join("")).version_deferred.message).toContain("more_batches");
   // A failing update (a scope outside the requirement) and a skipped one (remote mode
   // without a token) change nothing, in either direction.
   const failing = { scopes: [{ requirement_ref: "workspace-knowledge", source_ref: "repo:20260903/missing" }] };
@@ -114,4 +122,16 @@ test("status shows the deferral, and an update that is skipped or fails leaves i
   }
   await setVersionDeferral(root, false);
   expect((await collectProjectStatus(root)).versionDeferred).toBeUndefined();
+});
+
+test("a written update reports itself committed even when the deferral cannot be recorded", async () => {
+  const { withSubmissionState } = await import("../project/submissionState.js");
+  const { mkdir } = await import("node:fs/promises");
+  const root = await initialRevisionKnowledge(roots);
+  await moveRegistration(root, 43);
+  // The deferral path is occupied by a directory, so recording the deferral fails.
+  await mkdir(join(root, ".tmp/context-runtime/version-deferred.json/blocked"), { recursive: true });
+  const error = await withSubmissionState(() => beginKnowledgeUpdate(root, { scopes: [scope], more_batches: true })).catch(value => value);
+  expect(error).toMatchObject({ detail: { submission_state: "committed" } });
+  expect(await readKnowledgeUpdate(root)).toBeDefined();
 });
