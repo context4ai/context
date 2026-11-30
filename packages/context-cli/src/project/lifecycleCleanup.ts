@@ -1,4 +1,4 @@
-import { readdir, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { readProductionStage } from "./productionStageStore.js";
 import { dispatchProductionStage, productionCapabilitiesSchema } from "./productionStage.js";
@@ -12,9 +12,33 @@ import {
   INDEXER_RUNTIME_ROOT,
   LIFECYCLE_ROOT,
   REVIEW_ACTION_ROOT,
+  REVIEW_ARCHIVE_ROOT,
   REVIEW_RUNTIME_ROOT,
   STRUCTURE_REPORT_ROOT,
 } from "./lifecyclePaths.js";
+
+/** Archived review directories kept, newest first. */
+export const REVIEW_ARCHIVE_KEEP = 5;
+
+/** A completed task's review reports stay readable: the review directory moves to
+ * review-archive/<completion time>/ and only the newest few archives are kept.
+ * Archiving is best effort; the cleanup below removes whatever could not move. */
+async function archiveReviewReports(projectRoot: string): Promise<string | undefined> {
+  const source = join(projectRoot, REVIEW_RUNTIME_ROOT);
+  try {
+    if (!(await lstat(source)).isDirectory() || !(await readdir(source)).some(name => name.endsWith(".html"))) return undefined;
+    const archive = join(projectRoot, REVIEW_ARCHIVE_ROOT);
+    await mkdir(archive, { recursive: true });
+    const id = new Date().toISOString().replace(/[:.]/gu, "-");
+    const taken = new Set(await readdir(archive));
+    let name = id;
+    for (let index = 1; taken.has(name); index++) name = `${id}-${index}`;
+    await rename(source, join(archive, name));
+    const kept = (await readdir(archive)).sort().reverse();
+    for (const old of kept.slice(REVIEW_ARCHIVE_KEEP)) await rm(join(archive, old), { recursive: true, force: true });
+    return join(REVIEW_ARCHIVE_ROOT, name);
+  } catch { return undefined; }
+}
 
 const COMPLETED_RUNTIME_PATHS = [
   LIFECYCLE_ROOT,
@@ -40,6 +64,7 @@ export async function clearCompletedLifecycle(projectRoot: string, options: { di
       throw new TypeError("Review and close must complete before production cleanup; run context status --format json");
     }
   }
+  await archiveReviewReports(projectRoot);
   // Keep the current compile/revision/rollback pointer until every other task
   // artifact has been removed. A failed cleanup must still block a new task.
   for (const path of COMPLETED_RUNTIME_PATHS) {
