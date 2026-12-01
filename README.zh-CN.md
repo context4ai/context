@@ -29,7 +29,7 @@ Context 把代码仓库、文档、笔记和会话整理成经过审阅、带版
 - **更新与版本。** 来源变化时，Context 比较变化内容，只更新受影响的页面，并记录版本与变更日志。
 - **一个工作区，多种产物。** Agent 知识包、多语言文档站、LLM 文档与知识包技能。
 
-在大型团队与生产 Monorepo 的真实开发者问题上，与纯 LLM Wiki 方案相比，使用 Context 知识的 Agent 完整解决的问题更多，耗时不到一半，成本约为九分之一。方法与结果见[知识检索测评](https://context4ai.org/context/pages/06602fd2c6c83d3113540066149a34b9.html)。
+在大型团队与生产 Monorepo 的真实开发者问题上，与纯 LLM-Wiki 方案相比，使用 Context 知识的 Agent 完整解决的问题更多，耗时不到一半，成本约为九分之一。方法与结果见[知识测评 vs LLM-Wiki](https://context4ai.org/context/pages/06602fd2c6c83d3113540066149a34b9.html)。
 
 ## 快速开始
 
@@ -89,6 +89,10 @@ Context 本身不调用模型。用户负责目标、来源权限与审阅决定
 | [LLM 文档](https://context4ai.org/context/pages/7d888a31ded9bcd291bc79dcd6c87e26.html) | `llms.txt` 与合并文本，用于模型上下文与评测 |
 
 每次构建都会生成清单，把分发文件映射回已批准的知识。Context 在完整的本地构建处停止，发布交给你的托管或包仓库工具。[Context 文档](https://context4ai.org/context/)本身就是一个 Context 工作区，由本仓库及相关项目构建（[源码](https://github.com/context4ai/portal)）。
+
+## 测评
+
+[Context vs Anthropic Wiki](https://context4ai.github.io/benchmark-context-vs-anthropic-wiki/) 用同一批 SEC 文件，分别以 Context 和 Anthropic Managed Agents 的知识 Wiki 示例建库，再让 Claude Haiku 与 Sonnet 基于两边回答示例公开的 10 道题，共 120 个答案，盲评打分。准确率持平（60 个答案中完全解决 48 对 49，各有 6 个错误）；用 Haiku 作答时，Context 每题便宜 31%，快约 8.5 秒。网站公开了每个答案、裁定和会话记录，以及 [Context 建出的知识站点](https://context4ai.github.io/benchmark-context-vs-anthropic-wiki/kb/)。
 
 ## 生态
 
