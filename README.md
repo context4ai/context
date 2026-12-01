@@ -14,6 +14,7 @@ only when they need exact detail.
 
 [Documentation](https://context4ai.org/) ·
 [Quick Start](https://context4ai.org/context/pages/2d2cb920187a515c51a72c1c7b071ab6.html) ·
+[Demo knowledge site](https://context4ai.github.io/benchmark-context-vs-anthropic-wiki/kb/) ·
 [简体中文](./README.zh-CN.md) ·
 [Contributing](./CONTRIBUTING.md) ·
 [Release Notes](./CHANGELOG.md)
@@ -40,8 +41,8 @@ Watch the 4-minute introduction to Context:
 
 On real developer questions from a large team and production monorepo, Agents
 using Context knowledge resolved more questions in less than half the time and
-about a ninth of the cost of a plain LLM Wiki setup. See the
-[Knowledge Retrieval Benchmark](https://context4ai.org/context/pages/06602fd2c6c83d3113540066149a34b9.html)
+about a ninth of the cost of a plain LLM-Wiki setup. See
+[Knowledge Evaluation vs LLM-Wiki](https://context4ai.org/context/pages/06602fd2c6c83d3113540066149a34b9.html)
 for the method and results.
 
 ## Quick start
@@ -132,6 +133,17 @@ knowledge. Context stops at a complete local build; publishing belongs to your
 hosting or registry tooling. The [Context documentation](https://context4ai.org/context/)
 is itself a Context workspace, built from this repository and its sibling
 projects ([source](https://github.com/context4ai/portal)).
+
+## Benchmarks
+
+[Context vs Anthropic Wiki](https://context4ai.github.io/benchmark-context-vs-anthropic-wiki/)
+builds a knowledge base from the same SEC filings both with Context and with the
+knowledge-wiki quickstart from Anthropic's Managed Agents, then has Claude Haiku
+and Sonnet answer the quickstart's 10 published questions from each, 120 answers
+graded blind. Accuracy is level (48 vs 49 of 60 fully solved, 6 errors each);
+answering with Haiku, Context is 31% cheaper and about 8.5 s faster per answer.
+The site has every answer, ruling and transcript, and the
+[knowledge site Context built](https://context4ai.github.io/benchmark-context-vs-anthropic-wiki/kb/).
 
 ## Ecosystem
 
