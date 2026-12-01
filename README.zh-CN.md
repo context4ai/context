@@ -11,6 +11,7 @@ Context 把代码仓库、文档、笔记和会话整理成经过审阅、带版
 
 [文档](https://context4ai.org/) ·
 [快速开始](https://context4ai.org/context/pages/2d2cb920187a515c51a72c1c7b071ab6.html) ·
+[示例知识站点](https://context4ai.github.io/benchmark-context-vs-anthropic-wiki/kb/) ·
 [English](./README.md) ·
 [参与贡献](./CONTRIBUTING.md) ·
 [发布说明](./CHANGELOG.md)

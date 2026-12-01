@@ -14,6 +14,7 @@ only when they need exact detail.
 
 [Documentation](https://context4ai.org/) ·
 [Quick Start](https://context4ai.org/context/pages/2d2cb920187a515c51a72c1c7b071ab6.html) ·
+[Demo knowledge site](https://context4ai.github.io/benchmark-context-vs-anthropic-wiki/kb/) ·
 [简体中文](./README.zh-CN.md) ·
 [Contributing](./CONTRIBUTING.md) ·
 [Release Notes](./CHANGELOG.md)
