@@ -19,15 +19,13 @@ only when they need exact detail.
 [Contributing](./CONTRIBUTING.md) ·
 [Release Notes](./CHANGELOG.md)
 
-Watch the 4-minute introduction to Context:
-
-<a href="https://context4ai.org/intro/"><img src="https://github.com/context4ai/portal/releases/download/intro-video-2026-10-15/context4ai-v2-img.jpeg" alt="Watch the 4-minute introduction to Context" width="720"></a>
+<a href="https://context4ai.org/intro/"><img src="./assets/readme-intro.png" alt="Context: a knowledge workflow for engineering teams and their AI agents. Watch the 4-minute introduction." width="720"></a>
 
 ## Why Context
 
 - **Knowledge as an index.** Indexer Skills extract what matters from each
-  source and stack into a compact knowledge base, typically around 1/100 of the
-  source size, and record where every claim came from.
+  source into a compact knowledge base, typically around 1/100 of the source
+  size, and record where every claim came from.
 - **Evidence you can follow.** Each section keeps its file, line range and
   revision, so an Agent can read the original remotely instead of cloning and
   searching it again. See [Evidence Chains](https://context4ai.org/context/pages/d2f41bdf9360d05ff944e1b475267498.html).
@@ -38,12 +36,6 @@ Watch the 4-minute introduction to Context:
   updates only the affected pages, and records a version with a changelog.
 - **Several outputs from one workspace.** Agent knowledge packages,
   multilingual documentation websites, LLM documents and package Skills.
-
-On real developer questions from a large team and production monorepo, Agents
-using Context knowledge resolved more questions in less than half the time and
-about a ninth of the cost of a plain LLM-Wiki setup. See
-[Knowledge Evaluation vs LLM-Wiki](https://context4ai.org/context/pages/06602fd2c6c83d3113540066149a34b9.html)
-for the method and results.
 
 ## Quick start
 
@@ -128,6 +120,9 @@ deterministically. See [Core Concepts](https://context4ai.org/context/pages/e7af
 | [Documentation site](https://context4ai.org/context/pages/089c3c9e0212ca13bb27c8e8d2fe6080.html) | A static website with search, a knowledge-map navigation and [multiple languages](https://context4ai.org/context/pages/c1dc07fb24e9ea500fee02e9e275f4b7.html) |
 | [LLM documents](https://context4ai.org/context/pages/7d888a31ded9bcd291bc79dcd6c87e26.html) | `llms.txt` and consolidated text for model context and evaluation |
 
+For a live example, browse the [knowledge site](https://context4ai.github.io/benchmark-context-vs-anthropic-wiki/kb/) Context built
+for its Anthropic Wiki benchmark.
+
 Every build emits an inventory that maps distributed files back to approved
 knowledge. Context stops at a complete local build; publishing belongs to your
 hosting or registry tooling. The [Context documentation](https://context4ai.org/context/)
@@ -136,13 +131,13 @@ projects ([source](https://github.com/context4ai/portal)).
 
 ## Benchmarks
 
-[Context vs Anthropic Wiki](https://context4ai.github.io/benchmark-context-vs-anthropic-wiki/)
-builds a knowledge base from the same SEC filings both with Context and with the
-knowledge-wiki quickstart from Anthropic's Managed Agents, then has Claude Haiku
-and Sonnet answer the quickstart's 10 published questions from each, 120 answers
-graded blind. Accuracy is level (48 vs 49 of 60 fully solved, 6 errors each);
-answering with Haiku, Context is 31% cheaper and about 8.5 s faster per answer.
-The site has every answer, ruling and transcript, and the
+| Benchmark | Context compared with | Result |
+|---|---|---|
+| [Knowledge Evaluation vs LLM-Wiki](https://context4ai.org/context/pages/06602fd2c6c83d3113540066149a34b9.html) | An LLM-generated wiki plus the code repositories, on 24 real developer questions about a production monorepo | More questions fully solved, in less than half the time, at about a ninth of the cost |
+| [Context vs Anthropic Wiki](https://context4ai.github.io/benchmark-context-vs-anthropic-wiki/) | The knowledge-wiki quickstart from Anthropic's Managed Agents, on its 10 published questions, 120 answers graded blind | Accuracy is level (48 vs 49 of 60 fully solved); with Claude Haiku, 31% cheaper and about 8.5 s faster per answer |
+
+Both benchmarks publish their method and evidence. The Anthropic Wiki benchmark
+also publishes every answer, ruling and transcript, and the
 [knowledge site Context built](https://context4ai.github.io/benchmark-context-vs-anthropic-wiki/kb/).
 
 ## Ecosystem
@@ -152,24 +147,6 @@ The site has every answer, ruling and transcript, and the
 | [Agent Graph](https://github.com/context4ai/agent-graph) | Graph Engineering for Agent Skills; the runtime behind the Context workflow |
 | [Source Graph](https://github.com/context4ai/sourcegraph) | Code search and reading at pinned Git revisions; Context reads code evidence through it remotely |
 | [Portal](https://github.com/context4ai/portal) | [context4ai.org](https://context4ai.org): the homepage and the documentation site |
-
-## Repository layout
-
-You install one package, `@c4a/context-cli`. It provides the `context` command
-and the Agent plugin, and bundles the code extractors. Knowledge workspaces it
-creates depend on `@c4a/context`.
-
-| Path | Contents |
-|---|---|
-| [`packages/context-cli`](./packages/context-cli) | `@c4a/context-cli`: the CLI, workflow runtime, Agent plugin and website builder |
-| [`packages/context`](./packages/context) | `@c4a/context`: the SDK a workspace's `src/index.ts` uses to declare sources and outputs |
-| [`plugins/context`](./plugins/context) | Skills and Indexers shipped in the Agent plugin |
-| `packages/core`, `packages/extract*` | Shared contracts and language extractors bundled into the CLI |
-| `packages/dev-cli`, `packages/tui` | Tools for developing and releasing this repository |
-
-Each package has its own README. [Module Layout](https://context4ai.org/context/pages/48ba914060b8913ca26c053abac47fac.html)
-explains how the packages depend on each other and where a change lands;
-[ARCHITECTURE.md](./ARCHITECTURE.md) covers the internals.
 
 ## Documentation
 
@@ -202,6 +179,24 @@ Read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull request and
 release workflows. Questions go to [GitHub Discussions](https://github.com/context4ai/context/discussions)
 (see [SUPPORT.md](./SUPPORT.md)); vulnerabilities follow [SECURITY.md](./SECURITY.md).
 Participation is governed by the [Code of Conduct](./CODE_OF_CONDUCT.md).
+
+### Repository layout
+
+You install one package, `@c4a/context-cli`. It provides the `context` command
+and the Agent plugin, and bundles the code extractors. Knowledge workspaces it
+creates depend on `@c4a/context`.
+
+| Path | Contents |
+|---|---|
+| [`packages/context-cli`](./packages/context-cli) | `@c4a/context-cli`: the CLI, workflow runtime, Agent plugin and website builder |
+| [`packages/context`](./packages/context) | `@c4a/context`: the SDK a workspace's `src/index.ts` uses to declare sources and outputs |
+| [`plugins/context`](./plugins/context) | Skills and Indexers shipped in the Agent plugin |
+| `packages/core`, `packages/extract*` | Shared contracts and language extractors bundled into the CLI |
+| `packages/dev-cli`, `packages/tui` | Tools for developing and releasing this repository |
+
+Each package has its own README. [Module Layout](https://context4ai.org/context/pages/48ba914060b8913ca26c053abac47fac.html)
+explains how the packages depend on each other and where a change lands;
+[ARCHITECTURE.md](./ARCHITECTURE.md) covers the internals.
 
 ## License
 
