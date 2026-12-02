@@ -8,8 +8,8 @@ find_bun() {
     echo "/opt/homebrew/bin/bun"
     return 0
   fi
-  if [[ -x "${HOME}/.cargo/bin/bun" ]]; then
-    echo "${HOME}/.cargo/bin/bun"
+  if [[ -x "${HOME}/.bun/bin/bun" ]]; then
+    echo "${HOME}/.bun/bin/bun"
     return 0
   fi
   if command -v bun >/dev/null 2>&1; then
