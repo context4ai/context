@@ -524,7 +524,10 @@ the Sourcegraph MCP tools at the registered commit. When a command returns
 `next_action.mcp_tool: authorize_cli`, call that tool with `client: "context"`
 once and run the returned `command` with its `code` and `host`; never print the
 token. New pages and code parsing still need a local checkout. The
-knowledge-updates guide, "Update without cloning", has the details.
+knowledge-updates guide, "Update without cloning", has the details. Use a
+remote mode only when the session exposes the Sourcegraph MCP (with
+`authorize_cli`) or `SOURCEGRAPH_URL` and `SOURCEGRAPH_API_TOKEN` are set;
+otherwise keep `local` and report the need for remote access to the operator.
 
 ### Continue
 

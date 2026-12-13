@@ -46,14 +46,25 @@ not make a missing secondary source mandatory: continue with readable configured
 sources and identify only gaps that affect the answer.
 
 Independently resolve `CONTEXT_QUERY_ACCESS_MODE`: `auto` (default, including
-unknown values) reuses suitable local material, then prefers an authorized
-read-only `context-sourcegraph` before local retrieval; `remote` uses that service
+unknown values) reuses suitable local material, then prefers the host's
+read-only knowledge-source MCP before local retrieval; `remote` uses that service
 for knowledge and original code without automatically cloning either repository;
 `local` retains local retrieval without requiring MCP. Honor an explicit user
 local/offline request. In `remote`, service failure permits already available,
 version-identified material, not an automatic checkout or indexing request.
 Report material evidence gaps when no readable fallback suffices. These are
 access policies, not additional source-order modes or production settings.
+
+Before the first remote call, read [references/source-mcp.md](../resources/context-inspect-search/source-mcp.md)
+and, in the same batch, any host supplement `source-mcp-*.md` in the same
+directory as `source-mcp.md`; they give each service's parameters, batch results
+and evidence form. A knowledge-source MCP is recognized by its operations
+(search, read, batch read, list, resolve), not by its server name; hosts may
+prefix tool names. With one such service, use it; with several, follow the host
+preference in those references. Do not switch services because of an error about one resource; try
+another available service once only when a service is unreachable or its calls
+fail as a whole, and say so in the answer. The service choice does not change
+the access mode.
 
 ## Search available material according to the configured mode
 
@@ -157,7 +168,7 @@ the original source was read or verified.
 ### Remote approved knowledge
 
 A configured knowledge repository can be read through the host's read-only
-`context-sourcegraph` without a checkout, installed CLI or local package. Use
+knowledge-source MCP without a checkout, installed CLI or local package. Use
 the exact authorized repository and configured revision. When only a branch is
 known, resolve it once and pin the returned full commit for all knowledge reads
 in this response. Do not rediscover known repositories or check CLI versions,
@@ -171,7 +182,8 @@ matching sections with their conditions, not snippets alone. Batch known related
 reads within returned limits. Use the remote evidence checks below for knowledge
 as well as code, including per-item errors, truncation and coverage. A search
 miss follows the same result-driven recovery above. Bound content excerpts with
-`max_lines_per_file` when supported; reserve `output: "files"` for path discovery.
+`max_lines_per_file` when supported; reserve the service's path-only search form
+(see the reference) for path discovery.
 Do not add a mandatory file-list pass before every search. Omitted matches and
 truncation do not establish absence.
 Follow the connected tool schema: use search-hit ranges when known; otherwise
@@ -180,17 +192,17 @@ For services requiring endpoints, supply `start_line` and `end_line` per item.
 Start with a bounded first window
 and follow continuation only when needed, not the whole file by default.
 
-Consume recorded evidence already attached to ordinary `read`/`read_many`
+Consume recorded evidence already attached to ordinary read and batch-read
 responses; the repository plugin may be enabled by default. Do not reread just
 to request the same evidence explicitly. If needed evidence is absent and the
-host supports explicit selection, use `plugins: [{"name":"context-evidence"}]`
-once unless enhancement was explicitly disabled by the user or connection.
-For a known nested workspace, add `args: {"workspace_root":"<directory relative to plugin root>"}`.
+service supports explicit selection, request the `context-evidence` enhancement
+once in its form from the reference, unless enhancement was explicitly disabled
+by the user or connection; pass a known nested workspace root with it.
 This returns section sources with the original text; reuse them instead of
 separately looking up structure and registries. No plugin discovery/help call is
 required when the name and workspace are known. These are registered references,
 not verification that original sources were read. Keep original read errors and
-truncation checks; inspect appended diagnostics only for affected evidence gaps.
+truncation checks; handle enhancement diagnostics as the reference describes.
 Consume `references:` appended to each returned file. These may cover several
 sections in that read: not every reference supports every
 sentence. Narrow the read or inspect the source when attribution matters.
@@ -206,7 +218,7 @@ and evidence read at another commit needs its own citation.
 For a scoped repository, knowledge and snapshot paths are relative to the plugin root;
 source-code reference paths already include their own source subpath. Do not
 prepend the knowledge scope to external source paths or repeat either prefix.
-If the service rejects the plugin option, retry the ordinary read once. If the
+If the service rejects the enhancement option, retry the ordinary read once. If the
 plugin is absent or fails, retain readable text and use the targeted metadata
 path below only when needed; do not install, request management access or keep
 retrying the enhancement. Local retrieval remains unchanged.
@@ -253,9 +265,8 @@ checking the referenced material.
 Use the repository and recorded commit identified by the package or workspace
 as the source baseline. Apply the access policy above: reuse suitable local
 source material in `auto`/`local`; in `auto` or `remote`, prefer
-an available, authorized read-only code service such as `context-sourcegraph`
-before retrieving a checkout. This applies to either a community or a hosted
-deployment of that service; endpoints and credentials belong to host configuration,
+the host's read-only knowledge-source MCP (see the references above) before
+retrieving a checkout. Endpoints and credentials belong to host configuration,
 not this Skill. A remote service is optional: honor an explicit local/offline
 request. In `auto`, retain local retrieval when the service is absent or
 insufficient; `remote` must not silently clone on failure. This changes repository
@@ -264,17 +275,17 @@ access, not knowledge retrieval order or production source recovery.
 ### Remote code evidence
 
 Use the exposed tool schema, not assumptions about a similarly named service.
-For `context-sourcegraph`, identify the exact `repo` from the authorized source
-remote, pass the recorded full SHA as `revision`, and use repository-root-relative
-paths, including the registered module `subpath`. Do not guess repository identity
-from a similar name or silently replace a missing baseline with the default branch.
-When the repo, revision and file are known, directly `read`; when the file is
-unknown, `search` that repo and revision, then read the decisive surrounding code.
-Do not require `repositories`, `availability` or `resolve` before every query:
+Identify the exact repository from the authorized source remote, pin the
+recorded full SHA in the service's locator form from the reference, and use
+repository-root-relative paths, including the registered module `subpath`. Do
+not guess repository identity from a similar name or silently replace a missing baseline with the default branch.
+When the repository, commit and file are known, read directly; when the file is
+unknown, search that repository and commit, then read the decisive surrounding code.
+Do not require catalog, status or resolve calls before every query:
 discover only unknown repositories, inspect status only for relevant failures,
 and resolve a branch only when its version is needed and not already fixed.
 
-`context-sourcegraph` search is rg-like: `pattern` is a line-by-line RE2 regular
+Knowledge-source search is rg-like: `pattern` is a line-by-line RE2 regular
 expression over content, not a query language. Use `fixed_strings: true` for
 literal text, `ignore_case: true` when case should not matter (default is
 case-sensitive), and `glob` for ordered file include/exclude patterns, such as
@@ -291,7 +302,7 @@ do not add shell quoting or a second query-language escaping layer. For example:
 Follow the connected schema without an extra discovery call when it is already
 available. The remote service does not implement every rg option, PCRE feature
 or local ignore rule. On `INVALID_PATTERN` or `INVALID_GLOB`, inspect the error
-message and correct the affected parameter while preserving repo, revision and
+message and correct the affected parameter while preserving repository, commit and
 intended scope. Do not resend an identical deterministic failure, guess a
 replacement from generic examples, or silently turn invalid regex into literal
 text. If a targeted correction fails, use another available retrieval path or
@@ -314,10 +325,10 @@ inventory or unsupported whole-repository negative proof.
 
 Batch related reads using an exposed batch capability, or parallel independent
 single-file reads within tool limits; do not invent a batch tool or drop decisive
-context to reduce calls. With `read_many`, inspect every item's `File` and `Error`:
-they may coexist, and a successful envelope does not mean every file was read.
-Keep usable partial content and successful siblings; continue only necessary gaps
-using the returned `NextStartLine` or failed request at the same SHA. Order decisive
+context to reduce calls. Check every item of a batch read as the reference
+describes for that service: a successful envelope does not mean every file was
+read. Keep usable partial content and successful siblings; continue only necessary
+gaps from the returned continuation or the failed request at the same SHA. Order decisive
 reads first when the batch shares a budget. Reuse evidence already read. Check
 tool/protocol errors before extracting successful fields. On `INDEX_NOT_READY`, a known-file read may
 work when the service can access its Git object; `SCOPE_NOT_READY` or
@@ -426,9 +437,12 @@ version comparisons. Explain only differences affecting the answer; hashes may
 appear in source URLs without requiring a separate version audit in the prose.
 
 Collect citation targets after the relevant evidence is established. Reuse ready
-source URLs whose version and range match that evidence, without another resolver
-call or registry lookup. Resolve only remaining targets in one batch using the
-host's existing link resolver when available. Reuse
+https source URLs whose version and range match that evidence (from a read or its
+`references:`), without another resolver call or registry lookup. A resource
+identifier used to call a knowledge-source MCP is not a repository remote: never
+build a link from it alone; give the resolver the repository remote, commit, path
+and lines, or cite them as plain text when there is no resolver. Resolve only
+remaining targets in one batch using the host's existing link resolver when available. Reuse
 known workspace, repository and site parameters; do not rediscover them per link.
 Include unresolved knowledge pages and original-source locations in that batch. For
 each source file, retain the actual inspected repository, full commit, path and
