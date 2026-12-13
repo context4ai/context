@@ -201,6 +201,23 @@ async function readCommands(): Promise<CommandSource[]> {
   }));
 }
 
+// Command entries whose Skill links its own references. Command files live in
+// `commands/`, and local installs omit an entry's duplicate Skill, so these
+// references are copied to `resources/<slug>/` and the links point there.
+const COMMAND_REFERENCE_SLUGS = ["context", "context-inspect-search"];
+
+async function copyCommandReferences(outputRoot: string): Promise<void> {
+  for (const slug of COMMAND_REFERENCE_SLUGS) {
+    await copyDir(join(PLUGIN_SOURCE_ROOT, "skills", slug, "references"), join(outputRoot, "resources", slug));
+  }
+}
+
+function commandBody(command: CommandSource): string {
+  return COMMAND_REFERENCE_SLUGS.includes(command.slug)
+    ? command.body.replaceAll("](references/", `](../resources/${command.slug}/`)
+    : command.body;
+}
+
 async function renderManifest(input: {
   templatePath: string;
   outputPath: string;
@@ -282,7 +299,7 @@ async function writeClaudeCommands(
 ): Promise<void> {
   const commandsRoot = join(outputRoot, "commands");
   await mkdir(commandsRoot, { recursive: true });
-  await copyDir(join(PLUGIN_SOURCE_ROOT, "skills/context/references"), join(outputRoot, "resources/context"));
+  await copyCommandReferences(outputRoot);
   for (const command of commands) {
     const body = [
       "---",
@@ -295,7 +312,7 @@ async function writeClaudeCommands(
       ] : []),
       "---",
       "",
-      (command.slug === "context" ? command.body.replaceAll("](references/", "](../resources/context/") : command.body).trimEnd(),
+      commandBody(command).trimEnd(),
       "",
     ].join("\n");
     await writeFile(join(commandsRoot, `${command.slug}.md`), body, "utf8");
@@ -369,10 +386,9 @@ async function buildVercel(): Promise<void> {
 async function writeCursorCommands(outRoot: string, commands: readonly CommandSource[]): Promise<void> {
   const dest = join(outRoot, "commands");
   await mkdir(dest, { recursive: true });
-  await copyDir(join(PLUGIN_SOURCE_ROOT, "skills/context/references"), join(outRoot, "resources/context"));
+  await copyCommandReferences(outRoot);
   for (const command of commands) {
-    const rewrittenBody = rewriteClaudeSlashCommandsForCursor(command.slug === "context"
-      ? command.body.replaceAll("](references/", "](../resources/context/") : command.body);
+    const rewrittenBody = rewriteClaudeSlashCommandsForCursor(commandBody(command));
     const body = stripHtmlComments(rewrittenBody).trimStart();
     const file = `---\ndescription: ${JSON.stringify(command.description)}\n---\n\n${body.trimEnd()}\n`;
     await writeFile(join(dest, cursorCommandFileName(command.slug)), file, "utf8");

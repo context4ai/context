@@ -533,6 +533,10 @@ blob at the registered commit, checks it against its Git object id, and compares
 commits with a names-only diff, so citations, `changed_references`, evidence
 and `uncited_changes` match a local checkout. Writing new pages and parsing code
 still need a local checkout, and so do `context source restore` and `ensure`.
+Choose a remote mode only when the session exposes the Sourcegraph MCP (with
+`authorize_cli`) or `SOURCEGRAPH_URL` and `SOURCEGRAPH_API_TOKEN` are set; a
+host that offers only another read-only knowledge-source MCP keeps `local` and
+reports the need for remote access to its operator.
 
 Choose the mode with `CONTEXT_SOURCE_MODE` or `--source-mode` (the option wins):
 

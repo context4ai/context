@@ -77,7 +77,10 @@ workspace targets or the delivery configuration.
    Context command with the `CONTEXT_SOURCE_MODE` the host configuration sets
    (`local` when unset). With `remote` or `auto`, a repository `context status`
    reports as `access: remote` is read from Sourcegraph and needs no clone (the
-   knowledge-updates guide, "Update without cloning"). Clone any other missing
+   knowledge-updates guide, "Update without cloning"). A remote mode needs the
+   Sourcegraph MCP (with `authorize_cli`) in the session, or `SOURCEGRAPH_URL`
+   and `SOURCEGRAPH_API_TOKEN`; without them keep `local` and report the need
+   for remote access to the operator. Clone any other missing
    registered repository (shallow or partial for large ones), then update the
    workspace branch from its remote. Never discard local work.
 2. **Resume first.** If `context status` shows an unfinished task, finish it (use
@@ -202,7 +205,7 @@ workspace targets or the delivery configuration.
 | CLI missing or below the host minimum | Install or upgrade once as the entry Skill describes |
 | Previous run left a task or PLAN | Resume it; never reset or plan again |
 | Repository or document unreadable | Record a gap, continue with the rest |
-| A command returns `next_action.mcp_tool: authorize_cli` | Call that Sourcegraph MCP tool with `client: "context"` once, run the returned `command` with its `code` and `host`, then rerun the command; on `TEMPORARY_TOKEN_LIMIT` run `context source sourcegraph-auth --refused TEMPORARY_TOKEN_LIMIT` and continue without remote reads |
+| A command returns `next_action.mcp_tool: authorize_cli` | Call that Sourcegraph MCP tool with `client: "context"` once, run the returned `command` with its `code` and `host`, then rerun the command; on `TEMPORARY_TOKEN_LIMIT` run `context source sourcegraph-auth --refused TEMPORARY_TOKEN_LIMIT` and continue without remote reads. When the session has no Sourcegraph MCP, rerun with `local` and report the need for remote access to the operator |
 | The update lists `skipped_sources` | Those repositories keep their processed versions; report each reason and step, and continue with the rest |
 | Update stops because cited file contents are not downloaded (`source-content-missing`) | Make them available in the checkout in whatever way suits the environment, such as fetching, checking out the commit or cloning again, then rerun the update |
 | Review finds fixable problems | Fix the drafts and review again under delegation |

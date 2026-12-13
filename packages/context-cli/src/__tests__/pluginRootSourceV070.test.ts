@@ -147,19 +147,37 @@ describe("0.7.0 root plugin source", () => {
     const canonical = await readFile(join(SOURCE_ROOT, "skills", name, "SKILL.md"), "utf8");
     expect(frontmatter(canonical)["disable-model-invocation"]).toBeUndefined();
     expect(frontmatter(canonical).metadata).toBeUndefined();
+    const commandBody = bodyAfterFrontmatter(canonical).replaceAll("](references/", `](../resources/${name}/`);
     for (const root of [join(PACKAGE_ROOT, "dist/plugins"), REPO_INSTALL_ROOT]) {
       const claude = await readFile(join(root, "claude/commands", `${name}.md`), "utf8");
       expect(frontmatter(claude)["disable-model-invocation"]).toBe(true);
-      expect(bodyAfterFrontmatter(claude)).toBe(bodyAfterFrontmatter(canonical));
+      expect(bodyAfterFrontmatter(claude)).toBe(commandBody);
       expect(await readFile(join(root, "codex/skills", name, "SKILL.md"), "utf8")).toBe(canonical);
       const policy = parse(await readFile(join(root, "codex/skills", name, "agents/openai.yaml"), "utf8"));
       expect(policy.policy.allow_implicit_invocation).toBe(true);
       expect(await readFile(join(root, "claude/skills", name, "SKILL.md"), "utf8")).toBe(canonical);
       expect(await readFile(join(root, "cursor/skills", name, "SKILL.md"), "utf8")).toBe(canonical);
       const cursor = await readFile(join(root, "cursor/commands", `c4a-${name}.md`), "utf8");
-      expect(bodyAfterFrontmatter(cursor)).toBe(bodyAfterFrontmatter(canonical));
+      expect(bodyAfterFrontmatter(cursor)).toBe(commandBody);
       expect(await readFile(join(root, "skills", name, "agents/openai.yaml"), "utf8"))
         .toBe(await readFile(join(SOURCE_ROOT, "skills", name, "agents/openai.yaml"), "utf8"));
+    }
+  });
+
+  test("resolves every relative link in generated host command files", async () => {
+    for (const root of [join(PACKAGE_ROOT, "dist/plugins"), REPO_INSTALL_ROOT]) {
+      for (const host of ["claude", "cursor"] as const) {
+        const commandsRoot = join(root, host, "commands");
+        for (const file of await readdir(commandsRoot)) {
+          const body = await readFile(join(commandsRoot, file), "utf8");
+          for (const match of body.matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/gu)) {
+            const target = match[1]!;
+            if (/^[a-z][a-z0-9+.-]*:/iu.test(target)) continue;
+            await expect(readFile(resolve(commandsRoot, target), "utf8"), `${host}/commands/${file} -> ${target}`)
+              .resolves.toBeString();
+          }
+        }
+      }
     }
   });
 

@@ -373,7 +373,8 @@ describe("path-free plugin source audit", () => {
       // The explicit inspection entry reads storage by design; it never uses
       // those paths as a production protocol. Keep its other protocol audits.
       // The authoring assistant reads bundle sources to create a Provider; it is not a production Route.
-      const inspection = file.rel.endsWith("/skills/context-inspect-search/SKILL.md")
+      const inspection = file.rel.includes("/skills/context-inspect-search/")
+        || file.rel.includes("/resources/context-inspect-search/")
         || file.rel.includes("/skills/context-indexer-create/")
         // Project planning inventories source roots before handing off to the
         // production Route; its local research paths are not workflow gates.

@@ -33,7 +33,9 @@ When the update's `source_access` marks a repository `remote`, its citations,
 evidence and `uncited_changes` were read from Sourcegraph at the registered
 commit and match a local checkout. Inspect its change with the Sourcegraph diff
 and read its code through the Sourcegraph MCP tools at that commit instead of
-cloning it; a new page from it still needs a local checkout.
+cloning it; a new page from it still needs a local checkout. This needs the
+Sourcegraph MCP in the session; without it, use a local checkout and report
+the need for remote access to the operator.
 
 Follow each changed reference's `evidence_ref` into the JSON array in
 `reference_evidence_file` (`reference_evidence_count` entries) for
