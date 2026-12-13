@@ -2,7 +2,7 @@
 
 All notable changes to Context are documented here.
 
-## Unreleased
+## 0.7.110 - 2026-12-13
 
 - The `context-inspect-search` Skill reads remote knowledge and code through any read-only knowledge-source MCP the host configures, not only one named `context-sourcegraph`. Its new reference `references/source-mcp.md` describes the shared operations, how to choose when several services are available (the host's preference; switch once only when a service is unreachable) and the Sourcegraph MCP parameters with examples; hosts can add supplements `source-mcp-*.md` in the same directory. Answers reuse ready https source URLs, otherwise pass the repository remote, commit, path and lines to the host's link resolver or cite them as text, never a link built from a resource identifier alone. `CONTEXT_QUERY_ACCESS_MODE` is unchanged.
 - Production without cloning still needs the Sourcegraph MCP (with `authorize_cli`) or `SOURCEGRAPH_URL` and `SOURCEGRAPH_API_TOKEN`; the `context` Skill, the routine update, the knowledge-updates guide and the source-update procedure now say to keep `local` and report the need for remote access otherwise.
