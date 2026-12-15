@@ -55,7 +55,16 @@ export async function validateApprovedStructure(input: {
     catch (error) { issue("approved-structure-section-invalid", file.relPath, String(error)); continue; }
     if (ids.some(id => !id) || new Set(ids).size !== ids.length ||
         ids.length !== article.sections.length || article.sections.some(section => !ids.includes(section.id))) {
-      issue("approved-structure-section-mismatch", file.relPath, "Markdown and structure fragment IDs must match");
+      const recorded = article.sections.map(section => section.id);
+      const detail = [
+        ...(ids.some(id => !id) ? ["an empty fragment id"] : []),
+        ...[...new Set(ids.filter((id, index) => id && ids.indexOf(id) !== index))].map(id => `repeated ${id}`),
+        ...[...new Set(recorded.filter(id => !ids.includes(id)))].map(id => `${id} only in structure`),
+        ...[...new Set(ids.filter(id => id && !recorded.includes(id)))].map(id => `${id} only in Markdown`),
+      ];
+      issue("approved-structure-section-mismatch", file.relPath,
+        `Markdown and structure fragment IDs must match${detail.length ? ` (${detail.join("; ")})` : ""}. ` +
+        "Add or remove fragments through context revise with full Markdown instead of editing approved files.");
     }
   }
   for (const article of articles) {
