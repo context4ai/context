@@ -2,7 +2,7 @@
 
 All notable changes to Context are documented here.
 
-## Unreleased
+## 0.7.111 - 2026-12-15
 
 - `context translate submit` names what differs when a translation is rejected: a section-marker or link-target mismatch lists the missing and unexpected IDs or link targets (for example `Link targets must match the approved article (missing: next.md; unexpected: other.md).`), so no manual diff of the two files is needed. Validation stays all-or-nothing.
 - `context task retire` no longer leaves a duplicate navigation entry: when the replacement already has its own page entry, the retired entry is removed instead of pointing to the replacement; it stays as a group without a target while it has children. The preview's `follow_up.navigation[].result` says which happens.
