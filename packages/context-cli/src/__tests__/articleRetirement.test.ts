@@ -37,11 +37,39 @@ test("retirement previews, atomically removes the page and structure, rewrites r
   const peer = await readFile(join(root, "knowledge/architecture/peer.md"), "utf8");
   expect(peer).toContain("[ref]: new.md");
   expect(peer).toContain("knowledge:architecture/new");
-  expect((await readKnowledgeMap(root))!.entries.find(entry => entry.key === "old")!.target!.artifact_ref).toBe("new");
+  // The replacement already has its own entry, so the retired one is removed instead of listed twice.
+  const entries = (await readKnowledgeMap(root))!.entries;
+  expect(entries.some(entry => entry.key === "old")).toBe(false);
+  expect(entries.filter(entry => entry.target?.artifact_ref === "new").map(entry => entry.key)).toEqual(["new"]);
   if (applied.action !== "applied") throw new Error("Missing application");
   const restore = JSON.parse(await readFile(join(root, applied.recovery), "utf8"));
   expect(restore.files.find((file: { path: string }) => file.path === "knowledge/architecture/old.md").content).toBe(original);
   expect((await retireArticles({ projectRoot: root, value, apply: true, plan_digest: preview.revision })).action).toBe("already-applied");
+});
+
+test("retirement points the entry to a replacement that has no entry of its own, and keeps a parent entry as a group", async () => {
+  const root = await fixture();
+  const mapPath = join(root, "src/knowledge-map.yaml");
+  const map = (await readKnowledgeMap(root))!;
+  await writeFile(mapPath, YAML.stringify(updateKnowledgeMap(map, { expected_revision: map.revision, remove: ["new"], upsert: [] })));
+  let preview = await retireArticles({ projectRoot: root, value });
+  if (preview.action !== "preview") throw new Error("Missing preview");
+  expect(preview.follow_up.navigation).toEqual([expect.objectContaining({ key: "old", result: "points to architecture/new.md and keeps this label" })]);
+  await retireArticles({ projectRoot: root, value, apply: true, plan_digest: preview.revision });
+  expect((await readKnowledgeMap(root))!.entries.find(entry => entry.key === "old")!.target!.artifact_ref).toBe("new");
+
+  const nested = await fixture();
+  const withChild = (await readKnowledgeMap(nested))!;
+  await writeFile(join(nested, "src/knowledge-map.yaml"), YAML.stringify(updateKnowledgeMap(withChild, { expected_revision: withChild.revision, remove: [],
+    upsert: [{ key: "peer", parent: "old", title: "peer", target: { artifact_ref: "peer" } }] })));
+  preview = await retireArticles({ projectRoot: nested, value });
+  if (preview.action !== "preview") throw new Error("Missing preview");
+  expect(preview.follow_up.navigation).toEqual([expect.objectContaining({ key: "old", duplicate_of_replacement_entry: true,
+    result: "kept as a group for its children; architecture/new.md already has its own entry" })]);
+  await retireArticles({ projectRoot: nested, value, apply: true, plan_digest: preview.revision });
+  const entries = (await readKnowledgeMap(nested))!.entries;
+  expect(entries.find(entry => entry.key === "old")?.target).toBeUndefined();
+  expect(entries.find(entry => entry.key === "peer")?.parent).toBe("old");
 });
 
 test("retirement does not guess fragment replacements or discard unresolved incoming links", async () => {

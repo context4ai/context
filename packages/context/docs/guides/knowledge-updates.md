@@ -874,7 +874,9 @@ ask for another confirmation when that retirement is already authorized.
 
 Retirement removes selected Markdown and structure entries together, updates
 page-level incoming Markdown links to explicit replacements, and rebinds page
-navigation or removes retired navigation targets while retaining groups.
+navigation or removes retired navigation targets while retaining groups. When the
+replacement already has its own page entry, the retired entry is removed rather
+than listed twice; it stays as a group only while it has children.
 Repair fragment links explicitly first: the CLI cannot infer where a split moved
 a paragraph. Without a replacement, repair incoming links before applying.
 While a revision batch is active and not yet approved, the same command schedules

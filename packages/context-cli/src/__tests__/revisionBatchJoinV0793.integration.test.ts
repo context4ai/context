@@ -97,7 +97,7 @@ test("retirement inside a batch: linking pages join, the report shows the plan, 
   const value = { reason: "Merged into usage", targets: [{ path: "architecture/legacy.md", replacement: "architecture/usage.md" }] };
   const preview = await retireArticles({ projectRoot: root, value }) as unknown as { revision: string; follow_up: { navigation: unknown[] } };
   expect(preview).toMatchObject({ action: "batch-preview", follow_up: { pages: ["architecture/overview.md"], translations: [] } });
-  expect(preview.follow_up.navigation).toEqual([expect.objectContaining({ retired: "architecture/legacy.md", result: expect.stringContaining("keeps this label") })]);
+  expect(preview.follow_up.navigation).toEqual([expect.objectContaining({ retired: "architecture/legacy.md", result: "removed; architecture/usage.md already has its own entry", duplicate_of_replacement_entry: true })]);
   expect((preview.follow_up as unknown as { navigation_command: string }).navigation_command).toBe("context task adjust --inspect --format json");
   expect(existsSync(join(root, "knowledge/architecture/legacy.md"))).toBe(true);
   const scheduled = await retireArticles({ projectRoot: root, value, apply: true, plan_digest: preview.revision }) as unknown as Record<string, unknown>;
@@ -115,7 +115,7 @@ test("retirement inside a batch: linking pages join, the report shows the plan, 
   expect(report.retirement?.retired).toEqual([expect.objectContaining({ path: "architecture/legacy.md", replacement: "architecture/usage.md" })]);
   expect(report.retirement?.blockers.map(item => item.path)).toEqual(["knowledge/architecture/overview.md"]);
   expect(report.next_action?.command).toContain("context revise 'architecture/overview.md'");
-  expect(report.navigation.changes.some(change => change.changes.includes("retargeted"))).toBe(true);
+  expect(report.navigation.changes.some(change => change.changes.includes("removed"))).toBe(true);
   await expect(approveCandidates(root, await readCandidateRecords(root))).rejects.toThrow("links to a page retired");
   expect(existsSync(join(root, "knowledge/architecture/legacy.md"))).toBe(true);
 
@@ -133,7 +133,7 @@ test("retirement inside a batch: linking pages join, the report shows the plan, 
   expect(structure).not.toContain("architecture/legacy.md");
   expect(await readFile(join(root, "knowledge/architecture/overview.md"), "utf8")).toContain("[usage page](usage.md)");
   const map = await readFile(join(root, "src/knowledge-map.yaml"), "utf8");
-  expect(map).toContain("Answer legacy");
+  expect(map).not.toContain("Answer legacy");
 
   // A mechanical correction after approval is recorded, not reviewed again.
   const { writeFile } = await import("node:fs/promises");
@@ -218,7 +218,7 @@ test("standalone retirement lists the same follow-up as a batch retirement", asy
     follow_up: { pages: string[]; navigation: Array<{ result: string }>; translations: string[] } };
   expect(preview.action).toBe("preview");
   expect(preview.follow_up.pages).toEqual(["architecture/overview.md"]);
-  expect(preview.follow_up.navigation[0]?.result).toContain("keeps this label");
+  expect(preview.follow_up.navigation[0]?.result).toBe("removed; architecture/usage.md already has its own entry");
   const applied = await retireArticles({ projectRoot: root, value, apply: true, plan_digest: preview.revision }) as unknown as { action: string; follow_up: unknown };
   expect(applied).toMatchObject({ action: "applied", follow_up: preview.follow_up });
 }, 120_000);
@@ -337,3 +337,31 @@ test("retirement blockers get a fix that matches their kind", async () => {
   expect(byPath.get("src/package-templates/kb/extra.md")?.instruction).toContain("by hand");
   expect(byPath.get("src/package-templates/kb/extra.md")?.command).not.toContain("revise");
 }, 180_000);
+
+test("retirement removes the retired entry instead of listing the replacement twice", async () => {
+  const { readFile, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const YAML = (await import("yaml")).default;
+  const { updateKnowledgeMap, validateKnowledgeMap } = await import("@c4a/context");
+  const { retireArticles } = await import("../project/articleRetirement.js");
+  const root = await linkedKnowledge();
+  const mapPath = join(root, "src/knowledge-map.yaml");
+  const structure = YAML.parse(await readFile(join(root, "knowledge/structure.yaml"), "utf8")) as { articles: Array<{ path: string; article_id: string }> };
+  const idOf = (path: string) => structure.articles.find(article => article.path === path)!.article_id;
+  const map = validateKnowledgeMap(YAML.parse(await readFile(mapPath, "utf8")));
+  const legacy = map.entries.find(entry => entry.target?.artifact_ref === idOf("architecture/legacy.md"))!;
+  if (!map.entries.some(entry => entry.target?.artifact_ref === idOf("architecture/usage.md"))) {
+    const updated = updateKnowledgeMap(map, { expected_revision: map.revision, remove: [],
+      upsert: [{ key: `${legacy.key}-usage`, parent: legacy.parent, title: "Usage", order: 99, target: { artifact_ref: idOf("architecture/usage.md") } }] });
+    await writeFile(mapPath, YAML.stringify(updated));
+  }
+  const value = { reason: "Merged into usage", targets: [{ path: "architecture/legacy.md", replacement: "architecture/usage.md" }] };
+  const preview = await retireArticles({ projectRoot: root, value }) as unknown as { revision: string;
+    follow_up: { navigation: Array<{ key: string; result: string; duplicate_of_replacement_entry?: boolean }> } };
+  expect(preview.follow_up.navigation).toEqual([expect.objectContaining({ key: legacy.key, duplicate_of_replacement_entry: true,
+    result: "removed; architecture/usage.md already has its own entry" })]);
+  await retireArticles({ projectRoot: root, value, apply: true, plan_digest: preview.revision });
+  const after = validateKnowledgeMap(YAML.parse(await readFile(mapPath, "utf8")));
+  expect(after.entries.some(entry => entry.key === legacy.key)).toBe(false);
+  expect(after.entries.filter(entry => entry.target?.artifact_ref === idOf("architecture/usage.md"))).toHaveLength(1);
+}, 120_000);

@@ -309,15 +309,33 @@ function linkTargets(body: string): string[] {
   return markdownReaderLinks(body).map(link => link.target).sort();
 }
 
+/** Names what the translation lacks or adds, counting repeated values, so a
+ * mismatch can be fixed without diffing both files by hand. */
+function differenceDetail(expected: readonly string[], actual: readonly string[], fallback: string): string {
+  const remaining = [...actual];
+  const missing: string[] = [];
+  for (const value of expected) {
+    const index = remaining.indexOf(value);
+    if (index === -1) missing.push(value); else remaining.splice(index, 1);
+  }
+  const parts = [
+    missing.length ? `missing: ${missing.join(", ")}` : "",
+    remaining.length ? `unexpected: ${remaining.join(", ")}` : "",
+  ].filter(Boolean);
+  return ` (${parts.length ? parts.join("; ") : fallback})`;
+}
+
 /** Structural parity preserves evidence, executable examples and link targets. */
 export function translationStructureIssues(source: string, translated: string): string[] {
   const sourceBody = splitFrontmatter(source).body;
   const { frontmatter, body } = splitFrontmatter(translated);
   const issues: string[] = [];
   if (stringField(frontmatter.title) === undefined) issues.push("The translation requires a non-empty frontmatter title.");
-  if (JSON.stringify(sectionIds(sourceBody)) !== JSON.stringify(sectionIds(body)) ||
+  const sourceSections = sectionIds(sourceBody);
+  const translatedSections = sectionIds(body);
+  if (JSON.stringify(sourceSections) !== JSON.stringify(translatedSections) ||
     [...sourceBody.matchAll(SECTION_CLOSE_RE)].length !== [...body.matchAll(SECTION_CLOSE_RE)].length) {
-    issues.push("Section markers must keep the same ids and order as the approved article.");
+    issues.push(`Section markers must keep the same ids and order as the approved article${differenceDetail(sourceSections, translatedSections, "order or closing markers differ")}.`);
   }
   const sourceFences = fences(sourceBody);
   const translatedFences = fences(body);
@@ -329,7 +347,11 @@ export function translationStructureIssues(source: string, translated: string): 
       issues.push(`Code block ${index + 1} must not change.`);
     }
   });
-  if (JSON.stringify(linkTargets(sourceBody)) !== JSON.stringify(linkTargets(body))) issues.push("Link targets must match the approved article.");
+  const sourceLinks = linkTargets(sourceBody);
+  const translatedLinks = linkTargets(body);
+  if (JSON.stringify(sourceLinks) !== JSON.stringify(translatedLinks)) {
+    issues.push(`Link targets must match the approved article${differenceDetail(sourceLinks, translatedLinks, "link counts differ")}.`);
+  }
   return issues;
 }
 

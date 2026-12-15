@@ -3,7 +3,7 @@ import { posix } from "node:path";
 import { z } from "zod";
 import YAML from "yaml";
 import { indexerProtocolDigest, validateArticleStructureEntries, validateKnowledgeMap, updateKnowledgeMap,
-  type IndexerProjectFileTarget } from "@c4a/context";
+  type IndexerProjectFileTarget, type KnowledgeMap } from "@c4a/context";
 import { atomicWriteFile } from "../lib/atomicWrite.js";
 import { ContextError } from "../lib/errors.js";
 import { ErrorCategory } from "../lib/cliFeedback.js";
@@ -130,6 +130,11 @@ type RetirementInput = z.infer<typeof articleRetirementSchema>;
 /** Compute every file change of a retirement from the files as given by read.
  * Standalone retirement reads the workspace; a batch reads the final drafts of
  * its pages so the report, scheduling and delivery use one calculation. */
+/** Whether another page-level navigation entry already opens the replacement. */
+function duplicatesReplacementEntry(entries: readonly KnowledgeMap["entries"][number][], entry: KnowledgeMap["entries"][number], replacementId: string): boolean {
+  return entries.some(other => other.key !== entry.key && other.target?.artifact_ref === replacementId && !other.target.section_key);
+}
+
 export async function planArticleRetirement(root: string, value: RetirementInput, read: (path: string) => Promise<string | undefined>,
   options: { drafts?: ReadonlySet<string> } = {}) {
   const before = await read("knowledge/structure.yaml");
@@ -223,6 +228,7 @@ export async function planArticleRetirement(root: string, value: RetirementInput
   const map = mapText === undefined ? undefined : validateKnowledgeMap(YAML.parse(mapText));
   if (map) {
     const retiredIds = new Map(value.targets.map(target => [byPath.get(target.path)!.article_id, target]));
+    const remove: string[] = [];
     const upsert = map.entries.flatMap(entry => {
       const target = entry.target && retiredIds.get(entry.target.artifact_ref);
       if (!target) return [];
@@ -231,11 +237,18 @@ export async function planArticleRetirement(root: string, value: RetirementInput
         return [];
       }
       const { target: _old, ...group } = entry; void _old;
-      return [target.replacement ? { ...group, target: { artifact_ref: byPath.get(target.replacement)!.article_id } } : group];
+      if (!target.replacement) return [group];
+      // A replacement that already has its own page entry would otherwise be
+      // listed twice. Drop the retired entry; keep it as a group for children.
+      if (duplicatesReplacementEntry(map.entries, entry, byPath.get(target.replacement)!.article_id)) {
+        if (!map.entries.some(other => other.parent === entry.key)) { remove.push(entry.key); return []; }
+        return [group];
+      }
+      return [{ ...group, target: { artifact_ref: byPath.get(target.replacement)!.article_id } }];
     });
     // Preserve children and grouping; empty groups are already omitted by the
     // existing navigation projector. No dangling article identity remains.
-    const updated = updateKnowledgeMap(map, { expected_revision: map.revision, upsert, remove: [] });
+    const updated = updateKnowledgeMap(map, { expected_revision: map.revision, upsert, remove });
     change(KNOWLEDGE_MAP_PATH, mapText, YAML.stringify(updated));
   }
   change("knowledge/structure.yaml", before, YAML.stringify({ ...structure, articles: articles.filter(article => !selected.has(article.path)) }));
@@ -276,9 +289,13 @@ async function retirementFollowUps(root: string, value: RetirementInput, plan: A
   const map = mapText === undefined ? undefined : validateKnowledgeMap(YAML.parse(mapText));
   const navigation = value.targets.flatMap(target => (map?.entries ?? []).filter(entry => entry.target?.artifact_ref === idOf(target.path)).map(entry => {
     const replacementId = idOf(target.replacement);
-    const duplicate = replacementId !== undefined && (map?.entries ?? []).some(other => other.key !== entry.key && other.target?.artifact_ref === replacementId);
+    const duplicate = replacementId !== undefined && duplicatesReplacementEntry(map?.entries ?? [], entry, replacementId);
+    const children = (map?.entries ?? []).some(other => other.parent === entry.key);
     return { key: entry.key, title: entry.title, retired: target.path,
-      result: target.replacement ? `points to ${target.replacement} and keeps this label` : "removed",
+      result: !target.replacement ? "removed"
+        : !duplicate ? `points to ${target.replacement} and keeps this label`
+        : children ? `kept as a group for its children; ${target.replacement} already has its own entry`
+        : `removed; ${target.replacement} already has its own entry`,
       ...(duplicate ? { duplicate_of_replacement_entry: true } : {}) };
   }));
   const translations: string[] = [];

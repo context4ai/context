@@ -24,6 +24,18 @@ test("translations must keep sections, code, languages and link targets", () => 
   expect(translationStructureIssues(approved, translated.replace("(next.md)", "(other.md)"))).toHaveLength(1);
 });
 
+test("structure issues name the missing and unexpected sections and links", () => {
+  expect(translationStructureIssues(approved, translated.replace("(next.md)", "(other.md)"))).toEqual([
+    "Link targets must match the approved article (missing: next.md; unexpected: other.md).",
+  ]);
+  expect(translationStructureIssues(approved, translated.replace("参见[下一篇](next.md)。", ""))).toEqual([
+    "Link targets must match the approved article (missing: next.md).",
+  ]);
+  expect(translationStructureIssues(approved, translated.replace('id="setup"', 'id="other"'))).toEqual([
+    "Section markers must keep the same ids and order as the approved article (missing: setup; unexpected: other).",
+  ]);
+});
+
 test("plain-text fences allow translated prose while preserving block count and language", () => {
   for (const lang of ["text", "txt", "plaintext"]) {
     const source = `---\ntitle: Guide\n---\n\n\`\`\`${lang}\nExplain <repository> and run context status.\n\`\`\`\n`;

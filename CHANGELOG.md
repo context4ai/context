@@ -2,6 +2,12 @@
 
 All notable changes to Context are documented here.
 
+## Unreleased
+
+- `context translate submit` names what differs when a translation is rejected: a section-marker or link-target mismatch lists the missing and unexpected IDs or link targets (for example `Link targets must match the approved article (missing: next.md; unexpected: other.md).`), so no manual diff of the two files is needed. Validation stays all-or-nothing.
+- `context task retire` no longer leaves a duplicate navigation entry: when the replacement already has its own page entry, the retired entry is removed instead of pointing to the replacement; it stays as a group without a target while it has children. The preview's `follow_up.navigation[].result` says which happens.
+- `context verify` reports which fragment IDs differ in `approved-structure-section-mismatch` (only in the structure, only in the Markdown, repeated or empty) and points to `context revise` with full Markdown for adding or removing fragments.
+
 ## 0.7.110 - 2026-12-13
 
 - The `context-inspect-search` Skill reads remote knowledge and code through any read-only knowledge-source MCP the host configures, not only one named `context-sourcegraph`. Its new reference `references/source-mcp.md` describes the shared operations, how to choose when several services are available (the host's preference; switch once only when a service is unreachable) and the Sourcegraph MCP parameters with examples; hosts can add supplements `source-mcp-*.md` in the same directory. Answers reuse ready https source URLs, otherwise pass the repository remote, commit, path and lines to the host's link resolver or cite them as text, never a link built from a resource identifier alone. `CONTEXT_QUERY_ACCESS_MODE` is unchanged.
