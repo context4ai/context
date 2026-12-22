@@ -2,7 +2,7 @@
 
 All notable changes to Context are documented here.
 
-## Unreleased
+## 0.7.112 - 2026-12-22
 
 - Translated website pages use the image the package delivered for the primary language: the WebP an oversized image was optimized to, its `git-raw` URL, or, for an image the optimizer left out, the same notice in place of the image or a link to it. Before, a translation kept the original image path, and a multilingual site whose page referenced an image over 1 MiB, or used `assets.delivery: "git-raw"`, failed to build.
 - Website pages in every language rewrite only link destinations, so a clickable image (an image inside a page link) keeps both its image and its link. Before, such a page could be corrupted and fail the site build.
