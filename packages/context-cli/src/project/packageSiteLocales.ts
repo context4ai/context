@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import type { PackageDefinition, ProjectedKnowledgeMapEntry } from "@c4a/context";
 import type { ApprovedKnowledgeFile } from "./packageIndexes.js";
-import { markdownReaderLinks } from "./markdownLinks.js";
+import { markdownReaderLinks, replaceMarkdownInlineLinkTargets } from "./markdownLinks.js";
 import { projectPackageKnowledgeMarkdown } from "./packageKnowledgeProjection.js";
 import { readTranslatedArticle, readTranslatedMapTitles } from "./siteTranslation.js";
 import type { SitePage } from "./packageSite.js";
@@ -96,22 +96,51 @@ export function restoreOriginNavLinks(html: string, base: string, links: readonl
 }
 
 /** Translations keep approved-article coordinates; resolve them against the same delivered pages. */
-function translatedMarkdown(content: string, from: string, pages: ReadonlyMap<string, SitePage>, resources: ReadonlySet<string>): string {
+/** Site resource URLs encode each path segment, in every language. */
+export const encodeSitePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+
+/** How the package delivered each original asset: renamed (optimized), moved to
+ * a URL (git-raw) or omitted. Translations follow the same result as the
+ * primary-language pages, whose links the package build already rewrote. */
+export interface SiteAssetDelivery {
+  targetByOriginal: ReadonlyMap<string, string>;
+  omittedImages?: readonly string[];
+}
+
+function translatedMarkdown(content: string, from: string, pages: ReadonlyMap<string, SitePage>, resources: ReadonlySet<string>,
+  assets?: SiteAssetDelivery): string {
   let body = projectPackageKnowledgeMarkdown(content).replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, "")
     .replace(/<!--\s*@include:/gu, "&lt;!-- @include:");
-  for (const link of markdownReaderLinks(body).reverse()) {
-    if (/^(?:[a-z][a-z\d+.-]*:|\/|#)/iu.test(link.target)) continue;
-    const [pathPart, fragment] = link.target.split(/#(.*)/su);
-    let path: string;
-    try { path = posix.normalize(posix.join(posix.dirname(from), decodeURIComponent(pathPart!.split("?")[0]!))); }
-    catch { continue; }
-    const page = pages.get(path);
-    const asset = path.startsWith("assets/") && resources.has(`others/${path}`) ? `/resources/others/${path}` : undefined;
-    const target = page ? `/${page.site_path}` : asset;
-    if (!target) continue;
-    body = body.slice(0, link.start) + `${link.image ? "!" : ""}[${link.label}](<${target}${fragment === undefined ? "" : `#${fragment}`}>)` + body.slice(link.end);
+  const resolve = (target: string) => {
+    if (/^(?:[a-z][a-z\d+.-]*:|\/|#)/iu.test(target)) return undefined;
+    const [pathPart, fragment] = target.split(/#(.*)/su);
+    try { return { path: posix.normalize(posix.join(posix.dirname(from), decodeURIComponent(pathPart!.split("?")[0]!))), fragment }; }
+    catch { return undefined; }
+  };
+  // A link to an omitted image, shown or linked, becomes the notice the
+  // primary-language page shows. Replacing from the end keeps earlier offsets.
+  const omitted = new Set(assets?.omittedImages ?? []);
+  if (omitted.size) {
+    for (const link of markdownReaderLinks(body).reverse()) {
+      const resolved = resolve(link.target);
+      if (!resolved || !omitted.has(`others/${resolved.path}`)) continue;
+      const label = link.label.replace(/[<>\[\]_*`]/gu, "");
+      body = body.slice(0, link.start) + `[Image omitted: ${label || "image"}; see article sources]` + body.slice(link.end);
+    }
   }
-  return body;
+  // Rewrite only destinations, so an image nested in a link keeps both.
+  return replaceMarkdownInlineLinkTargets(body, link => {
+    const resolved = resolve(link.target);
+    if (!resolved) return undefined;
+    const page = pages.get(resolved.path);
+    let target: string | undefined = page ? `/${page.site_path}` : undefined;
+    if (!page && resolved.path.startsWith("assets/")) {
+      const original = `others/${resolved.path}`;
+      const delivered = assets?.targetByOriginal.get(original) ?? original;
+      target = /^https:\/\//u.test(delivered) ? delivered : resources.has(delivered) ? `/resources/${encodeSitePath(delivered)}` : undefined;
+    }
+    return target === undefined ? undefined : `${target}${resolved.fragment === undefined ? "" : `#${resolved.fragment}`}`;
+  });
 }
 
 /** Marker lines the website Markdown renderer turns into language blocks. The
@@ -129,7 +158,7 @@ function notice(tag: string, state: "missing" | "stale", marker: string): string
 
 export async function createSiteLocalizer(input: {
   projectRoot: string; readers: SiteReaderLocales; marker: string; selected: readonly ApprovedKnowledgeFile[];
-  byPath: ReadonlyMap<string, SitePage>; resources: ReadonlySet<string>;
+  byPath: ReadonlyMap<string, SitePage>; resources: ReadonlySet<string>; assets?: SiteAssetDelivery;
 }) {
   const { readers, marker } = input;
   const extra = readers.translated ? readers.tags.slice(1) : [];
@@ -178,7 +207,7 @@ export async function createSiteLocalizer(input: {
         pageTitles.get(tag)!.set(`/${page.site_path}`, translation.title);
         if (translation.current) summaries[index]!.translated += 1; else summaries[index]!.stale += 1;
         translations.push(block([tag], (translation.current ? "" : notice(tag, "stale", marker)) +
-          translatedMarkdown(`---\ntitle: ${JSON.stringify(translation.title)}\n---\n${translation.body}`, file.relPath, byApproved, input.resources)));
+          translatedMarkdown(`---\ntitle: ${JSON.stringify(translation.title)}\n---\n${translation.body}`, file.relPath, byApproved, input.resources, input.assets)));
       }
       return { body: notices.join("") + block(original, primary) + translations.join(""), titles };
     },

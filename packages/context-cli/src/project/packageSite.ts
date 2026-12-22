@@ -15,7 +15,7 @@ import { walkPackageFiles } from "./packageBuildReceipt.js";
 import { packageKnowledgeOutputPath } from "./packageDistribution.js";
 import { parseKnowledgeFrontmatter } from "./packageKnowledgeProjection.js";
 import { knowledgeMapSectionAnchor } from "./packageKnowledgeMap.js";
-import { markdownReaderLinks } from "./markdownLinks.js";
+import { markdownReaderLinks, replaceMarkdownInlineLinkTargets } from "./markdownLinks.js";
 import type { ApprovedKnowledgeFile } from "./packageIndexes.js";
 import { articleProvenanceMarkdown, siteArticleSources, siteSourceLinks } from "./packageSiteSources.js";
 import { createSiteSourceMaps, siteDocumentKey, siteSectionHeadings, type SiteSourceMap, type SiteSourceMapArticle } from "./packageSiteSourceMap.js";
@@ -25,7 +25,7 @@ import { packageSiteBranding } from "./packageSiteBranding.js";
 import { writeSiteExtensions, siteExtensionTargets, invalidSiteExtension } from "./packageSiteExtensions.js";
 import { packageDistributionMetadataPath } from "./packageDistributionMetadata.js";
 import { readPackageVersion } from "../lib/packageVersion.js";
-import { createLocaleMarker, createSiteLocalizer, escapeHtml, localizedHtml, restoreOriginNavLinks, siteLocaleCss, siteLocaleScript,
+import { createLocaleMarker, createSiteLocalizer, encodeSitePath, type SiteAssetDelivery, escapeHtml, localizedHtml, restoreOriginNavLinks, siteLocaleCss, siteLocaleScript,
   siteMoreTargets, siteNavigationConfig, siteReaderLocales, type SiteNavItem } from "./packageSiteLocales.js";
 
 // Include the CLI version and shipped presentation assets: any CLI upgrade or
@@ -47,7 +47,7 @@ export interface SitePage {
 export function sitePagePath(identity: string): string {
   return `pages/${createHash("sha256").update(identity).digest("hex").slice(0, 32)}.html`;
 }
-const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+const encodePath = encodeSitePath;
 const mdLabel = (value: string) => value.replace(/[\\[\]<>`*]/gu, "\\$&").replace(/[\r\n]/gu, " ");
 
 export function createSiteNavigation(pkg: PackageDefinition, selected: readonly ApprovedKnowledgeFile[], structure?: KnowledgeMap) {
@@ -111,22 +111,21 @@ function stripFrontmatter(content: string): string {
   return content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, "");
 }
 
-/** Resolve links from the KB's delivered coordinates, never from source paths. */
+/** Resolve links from the KB's delivered coordinates, never from source paths.
+ * Only destinations are rewritten, so an image inside a link keeps both. */
 export function siteMarkdown(content: string, from: string, pages: ReadonlyMap<string, SitePage>, files: ReadonlySet<string>): string {
-  let body = stripFrontmatter(content).replace(/<!--\s*@include:/gu, "&lt;!-- @include:");
-  for (const link of markdownReaderLinks(body).reverse()) {
-    if (/^(?:[a-z][a-z\d+.-]*:|\/|#)/iu.test(link.target)) continue;
+  const body = stripFrontmatter(content).replace(/<!--\s*@include:/gu, "&lt;!-- @include:");
+  return replaceMarkdownInlineLinkTargets(body, link => {
+    if (/^(?:[a-z][a-z\d+.-]*:|\/|#)/iu.test(link.target)) return undefined;
     const [pathPart, fragment] = link.target.split(/#(.*)/su);
     let path: string;
     try { path = posix.normalize(posix.join(posix.dirname(from), decodeURIComponent(pathPart!.split("?")[0]!))); }
-    catch { continue; }
-    if (path.startsWith("../")) continue;
+    catch { return undefined; }
+    if (path.startsWith("../")) return undefined;
     const page = pages.get(path);
     const target = page ? `/${page.site_path}` : files.has(path) ? `/resources/${encodePath(path)}` : undefined;
-    if (!target) continue;
-    body = body.slice(0, link.start) + `${link.image ? "!" : ""}[${link.label}](<${target}${fragment === undefined ? "" : `#${fragment}`}>)` + body.slice(link.end);
-  }
-  return body;
+    return target === undefined ? undefined : `${target}${fragment === undefined ? "" : `#${fragment}`}`;
+  });
 }
 
 function sidebar(entries: ProjectedKnowledgeMapEntry[], label: (entry: ProjectedKnowledgeMapEntry) => string = entry => entry.title): unknown[] {
@@ -231,6 +230,7 @@ async function siteSourceMaps(input: { projectRoot: string; registry: Awaited<Re
 
 export async function writePackageSite(input: {
   projectRoot: string; pkg: PackageDefinition; selected: readonly ApprovedKnowledgeFile[]; structure?: KnowledgeMap; siteUrl?: string;
+  assets?: SiteAssetDelivery;
 }) {
   if (input.pkg.kind !== "package.kb" || !input.pkg.site) return;
   const { pkg, projectRoot, selected, structure } = input;
@@ -286,7 +286,8 @@ export async function writePackageSite(input: {
     await writeFile(join(configRoot, "theme/style.css"), siteThemeCss + siteLocaleCss(readers) +
       siteThemeVariables(theme));
     await writeSiteExtensions(projectRoot, temporary, options.extensions);
-    const localizer = await createSiteLocalizer({ projectRoot, readers, marker, selected, byPath, resources });
+    const localizer = await createSiteLocalizer({ projectRoot, readers, marker, selected, byPath, resources,
+      ...(input.assets ? { assets: input.assets } : {}) });
     await mkdir(join(temporary, "pages"), { recursive: true });
     const primaryBody = (page: SitePage, packageContent: string) => {
       let content = packageContent;

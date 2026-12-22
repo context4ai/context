@@ -666,7 +666,8 @@ async function buildProjectPackagesInternal(projectRoot: string, options: { deli
           articles, ...(reading ? { map: reading } : {}) }), { preserveIndex: true });
       }
       await writePackageVersion(projectRoot, join(projectRoot, stagedPkg.outDir));
-      await writePackageSite({ projectRoot, pkg: stagedPkg, selected, ...(siteUrl ? { siteUrl } : {}), ...(reading ? { structure: reading } : {}) });
+      await writePackageSite({ projectRoot, pkg: stagedPkg, selected, ...(siteUrl ? { siteUrl } : {}), ...(reading ? { structure: reading } : {}),
+        assets: preparedKnowledge.delivered });
       const linkWarnings: PackageBuildLinkWarning[] = [...writtenKnowledge.linkWarnings,
         ...await inspectPackageMarkdownDirectory(join(projectRoot, stagedPkg.outDir))];
       return { ...writtenKnowledge, linkWarnings };

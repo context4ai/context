@@ -180,3 +180,67 @@ test("localized website keeps one URL per page with a block per reader language"
       .toThrow("not a delivered article");
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 120000);
+
+test("translated pages follow the package's optimized, remote and omitted images", async () => {
+  // The original and its translation share one link structure, as translation submission requires.
+  const links = (big: string, remote: string, dropped: string, download: string, click: string, clickBig: string, ref: string) => [
+    `![${big}](../assets/guides/big.png)`, `![${remote}](../assets/guides/remote.png)`, `![${dropped}](../assets/guides/dropped.png)`,
+    `[${download}](../assets/guides/dropped.png)`, `[![${click}](../assets/guides/remote.png)](next.md)`,
+    `[![${clickBig}](../assets/guides/big.png)](next.md)`, `[${ref}][next]`, "", "[next]: next.md"].join("\n\n");
+  const original = `---\ntitle: Guide\n---\n# Guide\n\n${links("Big", "Remote", "Dropped", "Download", "Click", "Click big", "Next page")}\n`;
+  const translation = `---\ntitle: 指南\n---\n# 指南\n\n${links("大图", "远程", "省略", "下载", "可点击", "可点击大图", "下一篇")}\n`;
+  expect(translationStructureIssues(original, translation)).toEqual([]);
+  const webp = "others/assets/guides/0123abcd.webp";
+  const remote = "https://raw.example.com/acme/docs/abc123/assets/guides/remote.png";
+  // What the package build writes for the primary language with this delivery.
+  const delivered = original
+    .replaceAll("../assets/guides/big.png", `../../${webp}`).replaceAll("../assets/guides/remote.png", remote)
+    .replace("![Dropped](../assets/guides/dropped.png)", "[Image omitted: Dropped; see article sources]")
+    .replace("[Download](../assets/guides/dropped.png)", "[Image omitted: Download; see article sources]");
+  const build = async (withAssets: boolean) => {
+    const root = await mkdtemp(join(tmpdir(), "context-site-locale-assets-"));
+    const pkg = kbPackage({ name: "sample", template: "src/templates", site: { title: "Docs", base: "/context/", lang: "en-US",
+      locales: { "zh-CN": { title: "文档", label: "简体中文" } } } });
+    const next = "---\ntitle: Next\n---\n# Next\n";
+    const selected = [["guide", original], ["next", next]].map(([name, content]) => ({ relPath: `codeindex/${name}.md`, absPath: "/unused", content: content!,
+      article: { article_id: `article:${name}`, path: `codeindex/${name}.md`, collection: "codeindex" as const, visibility: "public", sections: [] } }));
+    const mapping = createSiteNavigation(pkg, selected);
+    for (const page of mapping.pages) {
+      const path = join(root, pkg.outDir, page.package_path);
+      await mkdir(join(path, ".."), { recursive: true });
+      await writeFile(path, page.artifact_ref === "article:guide" ? delivered : next);
+    }
+    await mkdir(join(root, pkg.outDir, "others/assets/guides"), { recursive: true });
+    await writeFile(join(root, pkg.outDir, webp), Buffer.from("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=", "base64"));
+    const { approvedArticleDigest } = await import("../project/siteTranslation.js");
+    await mkdir(join(root, "translations/zh-CN/codeindex"), { recursive: true });
+    await writeFile(join(root, "translations/zh-CN/codeindex/guide.md"),
+      translation.replace("title: 指南\n", `title: 指南\ntranslation:\n  locale: zh-CN\n  source_digest: ${approvedArticleDigest(original)}\n`));
+    const assets = { targetByOriginal: new Map([["others/assets/guides/big.png", webp], ["others/assets/guides/remote.png", remote]]),
+      omittedImages: ["others/assets/guides/dropped.png"] };
+    const page = mapping.pages.find(item => item.artifact_ref === "article:guide")!;
+    const nextPage = mapping.pages.find(item => item.artifact_ref === "article:next")!;
+    const result = await writePackageSite({ projectRoot: root, pkg, selected, ...(withAssets ? { assets } : {}) })
+      .then(() => readFile(join(root, packageSiteOutputDir(pkg), page.site_path), "utf8"), (error: Error) => error);
+    await rm(root, { recursive: true, force: true });
+    return { result, next: `/context/${nextPage.site_path}` };
+  };
+  // Without the delivery, the translation keeps the original image path and the website build fails.
+  expect((await build(false)).result).toBeInstanceOf(Error);
+  const { result: html, next } = await build(true);
+  if (html instanceof Error) throw html;
+  const zhStart = html.indexOf('<div data-context-locales="zh-CN"');
+  const blocks = { primary: html.slice(html.indexOf('<div data-context-locales="en-US"'), zhStart), translation: html.slice(zhStart) };
+  const labels = { primary: ["Click", "Click big", "Dropped", "Download", "Next page"], translation: ["可点击", "可点击大图", "省略", "下载", "下一篇"] };
+  for (const [name, block] of Object.entries(blocks) as Array<[keyof typeof labels, string]>) {
+    const [click, clickBig, dropped, download, ref] = labels[name];
+    // A clickable image keeps both its page link and its delivered image.
+    expect(block).toContain(`<a href="${next}"><img src="${remote}" alt="${click}"`);
+    expect(block).toMatch(new RegExp(`<a href="${next}"><img src="[^"]*0123abcd\\.webp" alt="${clickBig}"`, "u"));
+    expect(block).toContain(`Image omitted: ${dropped}; see article sources`);
+    expect(block).toContain(`Image omitted: ${download}; see article sources`);
+    expect(block).toContain(`<a href="${next}">${ref}</a>`);
+    expect(block).not.toContain("assets/guides/big.png");
+    expect(block).not.toContain("assets/guides/dropped.png");
+  }
+}, 180000);

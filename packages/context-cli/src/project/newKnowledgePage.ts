@@ -17,7 +17,8 @@ export function newKnowledgePageTarget(page: NewKnowledgePage) {
   const articleId = indexerProtocolDigest(page.path);
   const target = { path: page.path, collection, article_id: articleId,
     sections: [], visibility: "public", source_refs: page.source_refs, base_digest: null };
-  const metadata = { title: page.title, type: okfTypeForCollection(collection),
-    description: page.title, timestamp: new Date().toISOString() };
+  // No timestamp: Review assigns it when the page is applied. The skeleton is
+  // part of the revision digest, so it must be the same on every preparation.
+  const metadata = { title: page.title, type: okfTypeForCollection(collection), description: page.title };
   return { ...target, markdown: `---\n${YAML.stringify(metadata)}---\n\n# ${page.title}\n` };
 }
