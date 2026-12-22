@@ -222,3 +222,43 @@ test("a stale preview keeps explicit authority in its recovery command", async (
     authorities: [CONTEXT_WORKFLOW_AUTHORITIES.sourceRead] }))
     .rejects.toMatchObject({ detail: { reason_code: "revision-batch-paused", next_action: { command: expect.stringContaining("--workflow-authority") } } });
 }, 120000);
+
+test("new pages in a batch keep the issued inputs through preview and submission", async () => {
+  const { DOCUMENT_REVISION_SOURCE_REF } = await import("./projectDocumentRevisionV074.fixture.js");
+  const root = await initialRevisionKnowledge(roots);
+  const create = (name: string) => ({ path: `architecture/${name}.md`, instruction: `Explain ${name}.`,
+    create: { path: `architecture/${name}.md`, title: `New ${name}`, source_refs: [DOCUMENT_REVISION_SOURCE_REF], instruction: `Explain ${name}.` } });
+  const prepared = await prepareApprovedRevision({ projectRoot: root, selector: "architecture/overview.md", instruction: "Clarify the answer",
+    pending_targets: [create("first-topic"), create("second-topic")] });
+  const batch = await prepareApprovedRevisionSubmission({ projectRoot: root, revision: prepared.revision, managed: true });
+  expect(batch.tasks).toHaveLength(3);
+  for (const [index, task] of batch.tasks.entries()) {
+    const request = JSON.parse(await readFile(join(root, task.task_input), "utf8"));
+    const markdown = request.target.base_digest === null
+      ? request.target.markdown + '\n<!-- context:section id="answer" -->\nThe public entry point exports answer with value 42.\n<!-- /context:section -->\n'
+      : request.target.markdown.replace("value 42.", "value 42. Read the exported constant directly.");
+    await writeFile(join(root, batch.agent_directory, batch.submission.tasks[index]!.edits), JSON.stringify({ stage: "approved-revision", markdown }));
+  }
+  // Preparing a new page twice must give the same input, also across clock ticks.
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const preview = await completeCurrentIndexerAction({ cwd: root, revision: prepared.revision, value: batch.submission, managed: true, preview: true }) as unknown as BatchPreview;
+  expect(preview.pages.flatMap((page: { issues: Array<{ reason_code?: string }> }) => page.issues.map(issue => issue.reason_code))).not.toContain("task-input-stale");
+  expect(preview).toMatchObject({ ok_count: 3, issue_count: 0 });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const result = await completeCurrentIndexerAction({ cwd: root, revision: prepared.revision, value: batch.submission, managed: true });
+  expect(result).toMatchObject({ outcome: "accepted", progress: { accepted: 3, pending: 0 } });
+  expect((await readCandidateRecords(root)).map(record => record.path).sort())
+    .toEqual(["architecture/first-topic.md", "architecture/overview.md", "architecture/second-topic.md"]);
+  // Review assigns the timestamp the starting draft no longer carries.
+  const { approveCandidates } = await import("./projectDocumentRevisionStages.fixture.js");
+  const { closeProjectWorkspace } = await import("../project/close.js");
+  const { verifyProjectWorkspace } = await import("../project/verify.js");
+  await approveCandidates(root, await readCandidateRecords(root));
+  for (const name of ["first-topic", "second-topic"]) {
+    const applied = await readFile(join(root, `knowledge/architecture/${name}.md`), "utf8");
+    const timestamp = /^timestamp:\s*"?([^"\n]+)"?$/mu.exec(applied)?.[1];
+    expect(Number.isNaN(Date.parse(timestamp ?? ""))).toBe(false);
+  }
+  await closeProjectWorkspace(root);
+  expect((await verifyProjectWorkspace(root)).issues).toEqual([]);
+}, 240000);

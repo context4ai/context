@@ -2,6 +2,12 @@
 
 All notable changes to Context are documented here.
 
+## Unreleased
+
+- Translated website pages use the image the package delivered for the primary language: the WebP an oversized image was optimized to, its `git-raw` URL, or, for an image the optimizer left out, the same notice in place of the image or a link to it. Before, a translation kept the original image path, and a multilingual site whose page referenced an image over 1 MiB, or used `assets.delivery: "git-raw"`, failed to build.
+- Website pages in every language rewrite only link destinations, so a clickable image (an image inside a page link) keeps both its image and its link. Before, such a page could be corrupted and fail the site build.
+- A batch revision that adds new pages can be previewed and submitted in one pass: a new page's starting draft no longer carries a timestamp, so preparing it again gives the same input instead of `task-input-stale`. Review still sets the page's timestamp when it is applied.
+
 ## 0.7.111 - 2026-12-15
 
 - `context translate submit` names what differs when a translation is rejected: a section-marker or link-target mismatch lists the missing and unexpected IDs or link targets (for example `Link targets must match the approved article (missing: next.md; unexpected: other.md).`), so no manual diff of the two files is needed. Validation stays all-or-nothing.
