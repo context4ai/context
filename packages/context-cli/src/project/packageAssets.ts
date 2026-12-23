@@ -9,6 +9,8 @@ import { resolveKnowledgeAssetPath } from "./knowledgeAssets.js";
 import {
   markdownInlineLinks,
   replaceMarkdownInlineLinkTargets,
+  markdownLinkTexts,
+  markdownReaderLinks,
 } from "./markdownLinks.js";
 import type { ApprovedKnowledgeFile } from "./packageIndexes.js";
 
@@ -28,7 +30,7 @@ function posixPath(value: string): string {
   return value.split(sep).join("/");
 }
 
-function decodedTarget(value: string): string {
+export function decodedTarget(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
@@ -44,6 +46,27 @@ function packageAssetPath(projectRoot: string, absolute: string): { knowledgeRel
     knowledgeRelPath,
     packageRelPath: `others/assets/${knowledgeRelPath.slice(prefix.length)}`,
   };
+}
+
+const IMAGE_PATH = /\.(?:apng|avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/iu;
+
+/** Replace each link (image or plain, inline or reference) whose destination
+ * was not delivered with the notice package pages show for an omitted image,
+ * or for another file. The outermost matching link wins, so a nested image is
+ * never edited twice. */
+export function replaceUndeliveredLinks(content: string, undelivered: (target: string) => boolean): string {
+  const chosen: Array<{ image: boolean; target: string; start: number; end: number }> = [];
+  for (const link of markdownReaderLinks(content)) {
+    if (!undelivered(link.target) || chosen.some(outer => link.start >= outer.start && link.end <= outer.end)) continue;
+    chosen.push(link);
+  }
+  const texts = chosen.length === 0 ? new Map<number, string>() : markdownLinkTexts(content);
+  for (const link of chosen.reverse()) {
+    const label = (texts.get(link.start) ?? "").replace(/[<>\[\]_*`]/gu, "").trim();
+    const kind = link.image || IMAGE_PATH.test(link.target.split(/[?#]/u, 1)[0] ?? "") ? "Image" : "File";
+    content = content.slice(0, link.start) + `[${kind} omitted: ${label || kind.toLowerCase()}; see article sources]` + content.slice(link.end);
+  }
+  return content;
 }
 
 export function packageMarkdownTarget(pageOutputPath: string, assetOutputPath: string): string {

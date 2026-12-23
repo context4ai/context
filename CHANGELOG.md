@@ -2,6 +2,11 @@
 
 All notable changes to Context are documented here.
 
+## Unreleased
+
+- A website page no longer fails to build because it links to a resource the package did not deliver; the page shows the same `Image omitted` notice the package uses (`File omitted` for a file that is not an image), in place of the image or the link to it. This covers `assets.delivery: "omit"` (the package itself still keeps and reports those links, as documented) and a stale translation that still names an image the original has since removed.
+- A package page that links to an image over 1 MiB in a directory whose name contains a space now points to the optimized WebP that was delivered. Before, the page kept the original image path, which was not in the package, and the website build failed.
+
 ## 0.7.112 - 2026-12-22
 
 - Translated website pages use the image the package delivered for the primary language: the WebP an oversized image was optimized to, its `git-raw` URL, or, for an image the optimizer left out, the same notice in place of the image or a link to it. Before, a translation kept the original image path, and a multilingual site whose page referenced an image over 1 MiB, or used `assets.delivery: "git-raw"`, failed to build.

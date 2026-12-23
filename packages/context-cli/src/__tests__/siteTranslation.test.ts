@@ -225,8 +225,12 @@ test("translated pages follow the package's optimized, remote and omitted images
     await rm(root, { recursive: true, force: true });
     return { result, next: `/context/${nextPage.site_path}` };
   };
-  // Without the delivery, the translation keeps the original image path and the website build fails.
-  expect((await build(false)).result).toBeInstanceOf(Error);
+  // Without the delivery, the translation cannot show the delivered images, and no dead path reaches the website build.
+  const undelivered = (await build(false)).result;
+  if (undelivered instanceof Error) throw undelivered;
+  const undeliveredTranslation = undelivered.slice(undelivered.indexOf('<div data-context-locales="zh-CN"'));
+  expect(undeliveredTranslation).toContain("Image omitted: 大图; see article sources");
+  expect(undeliveredTranslation).not.toContain("<img");
   const { result: html, next } = await build(true);
   if (html instanceof Error) throw html;
   const zhStart = html.indexOf('<div data-context-locales="zh-CN"');

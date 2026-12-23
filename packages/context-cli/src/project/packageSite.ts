@@ -16,6 +16,7 @@ import { packageKnowledgeOutputPath } from "./packageDistribution.js";
 import { parseKnowledgeFrontmatter } from "./packageKnowledgeProjection.js";
 import { knowledgeMapSectionAnchor } from "./packageKnowledgeMap.js";
 import { markdownReaderLinks, replaceMarkdownInlineLinkTargets } from "./markdownLinks.js";
+import { replaceUndeliveredLinks } from "./packageAssets.js";
 import type { ApprovedKnowledgeFile } from "./packageIndexes.js";
 import { articleProvenanceMarkdown, siteArticleSources, siteSourceLinks } from "./packageSiteSources.js";
 import { createSiteSourceMaps, siteDocumentKey, siteSectionHeadings, type SiteSourceMap, type SiteSourceMapArticle } from "./packageSiteSourceMap.js";
@@ -114,13 +115,22 @@ function stripFrontmatter(content: string): string {
 /** Resolve links from the KB's delivered coordinates, never from source paths.
  * Only destinations are rewritten, so an image inside a link keeps both. */
 export function siteMarkdown(content: string, from: string, pages: ReadonlyMap<string, SitePage>, files: ReadonlySet<string>): string {
-  const body = stripFrontmatter(content).replace(/<!--\s*@include:/gu, "&lt;!-- @include:");
-  return replaceMarkdownInlineLinkTargets(body, link => {
-    if (/^(?:[a-z][a-z\d+.-]*:|\/|#)/iu.test(link.target)) return undefined;
-    const [pathPart, fragment] = link.target.split(/#(.*)/su);
-    let path: string;
-    try { path = posix.normalize(posix.join(posix.dirname(from), decodeURIComponent(pathPart!.split("?")[0]!))); }
+  const resolve = (target: string) => {
+    if (/^(?:[a-z][a-z\d+.-]*:|\/|#)/iu.test(target)) return undefined;
+    const [pathPart, fragment] = target.split(/#(.*)/su);
+    try { return { path: posix.normalize(posix.join(posix.dirname(from), decodeURIComponent(pathPart!.split("?")[0]!))), fragment }; }
     catch { return undefined; }
+  };
+  // With assets.delivery="omit" the package keeps (and reports) its resource
+  // links; the website shows the omitted-image notice instead of a dead path.
+  const body = replaceUndeliveredLinks(stripFrontmatter(content).replace(/<!--\s*@include:/gu, "&lt;!-- @include:"), target => {
+    const resolved = resolve(target);
+    return resolved !== undefined && resolved.path.startsWith("others/assets/") && !files.has(resolved.path);
+  });
+  return replaceMarkdownInlineLinkTargets(body, link => {
+    const resolved = resolve(link.target);
+    if (!resolved) return undefined;
+    const { path, fragment } = resolved;
     if (path.startsWith("../")) return undefined;
     const page = pages.get(path);
     const target = page ? `/${page.site_path}` : files.has(path) ? `/resources/${encodePath(path)}` : undefined;

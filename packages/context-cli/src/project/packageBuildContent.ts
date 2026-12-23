@@ -32,14 +32,14 @@ import {
   type PackageAssetFile,
   type PackageKnowledgeWithAssets,
 } from "./packageAssets.js";
-import { packageMarkdownTarget } from "./packageAssets.js";
+import { decodedTarget, packageMarkdownTarget, replaceUndeliveredLinks } from "./packageAssets.js";
 import type { PackageImageProcessor } from "./packageAssetOptimization.js";
 import {
   deliverPackageAssetFiles,
   type PackageAssetDeliveryResult,
   type PackageAssetDeliverySummary,
 } from "./packageAssetDelivery.js";
-import { markdownReaderLinks, replaceMarkdownInlineLinkTargets } from "./markdownLinks.js";
+import { replaceMarkdownInlineLinkTargets } from "./markdownLinks.js";
 import {
   assertSafeRenderedPath,
   packageKind,
@@ -269,22 +269,15 @@ export async function writeSelectedPackageKnowledge(input: {
     const results = await Promise.allSettled(projectedPages.slice(offset, offset + 8).map(async projected => {
       assertSafeRenderedPath(projected.pageOutputPath, "knowledge path");
       const outputPath = join(input.projectRoot, input.pkg.outDir, projected.pageOutputPath);
-      let mediaContent = projected.content;
+      // Projected targets are percent-encoded; delivery paths are not.
       const omitted = new Set((delivered.omittedImages ?? []).map(path => packageMarkdownTarget(projected.pageOutputPath, path)));
-      for (const link of markdownReaderLinks(mediaContent).reverse()) {
-        if (!omitted.has(link.target)) continue;
-        const label = link.label.replace(/[<>\[\]_*`]/gu, "");
-        mediaContent = mediaContent.slice(0, link.start) + `[Image omitted: ${label || "image"}; see article sources]` + mediaContent.slice(link.end);
-      }
+      const mediaContent = replaceUndeliveredLinks(projected.content, target => omitted.has(decodedTarget(target)));
+      const deliveredByTarget = new Map([...delivered.targetByOriginal].map(([inputPath, outputPath]) =>
+        [packageMarkdownTarget(projected.pageOutputPath, inputPath), outputPath] as const));
       const rewritten = replaceMarkdownInlineLinkTargets(mediaContent, (link) => {
-        for (const [inputPath, outputPath] of delivered.targetByOriginal) {
-          if (link.target === packageMarkdownTarget(projected.pageOutputPath, inputPath)) {
-            return /^https:\/\//u.test(outputPath)
-              ? outputPath
-              : packageMarkdownTarget(projected.pageOutputPath, outputPath);
-          }
-        }
-        return undefined;
+        const outputPath = deliveredByTarget.get(decodedTarget(link.target));
+        if (outputPath === undefined) return undefined;
+        return /^https:\/\//u.test(outputPath) ? outputPath : packageMarkdownTarget(projected.pageOutputPath, outputPath);
       });
       await mkdir(dirname(outputPath), { recursive: true });
       const links = projectPackageArticleLinks({ markdown: await projectLinks(rewritten), approvedPath: approvedByOutput.get(projected.pageOutputPath)!, outputPath: projected.pageOutputPath, selected: outputByApproved });
