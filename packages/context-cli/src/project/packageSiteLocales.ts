@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import type { PackageDefinition, ProjectedKnowledgeMapEntry } from "@c4a/context";
 import type { ApprovedKnowledgeFile } from "./packageIndexes.js";
-import { markdownReaderLinks, replaceMarkdownInlineLinkTargets } from "./markdownLinks.js";
+import { replaceMarkdownInlineLinkTargets } from "./markdownLinks.js";
+import { replaceUndeliveredLinks } from "./packageAssets.js";
 import { projectPackageKnowledgeMarkdown } from "./packageKnowledgeProjection.js";
 import { readTranslatedArticle, readTranslatedMapTitles } from "./siteTranslation.js";
 import type { SitePage } from "./packageSite.js";
@@ -117,28 +118,27 @@ function translatedMarkdown(content: string, from: string, pages: ReadonlyMap<st
     try { return { path: posix.normalize(posix.join(posix.dirname(from), decodeURIComponent(pathPart!.split("?")[0]!))), fragment }; }
     catch { return undefined; }
   };
-  // A link to an omitted image, shown or linked, becomes the notice the
-  // primary-language page shows. Replacing from the end keeps earlier offsets.
   const omitted = new Set(assets?.omittedImages ?? []);
-  if (omitted.size) {
-    for (const link of markdownReaderLinks(body).reverse()) {
-      const resolved = resolve(link.target);
-      if (!resolved || !omitted.has(`others/${resolved.path}`)) continue;
-      const label = link.label.replace(/[<>\[\]_*`]/gu, "");
-      body = body.slice(0, link.start) + `[Image omitted: ${label || "image"}; see article sources]` + body.slice(link.end);
-    }
-  }
+  /** Where the package delivered a knowledge asset, if it delivered it at all. */
+  const deliveredAsset = (path: string) => {
+    const original = `others/${path}`;
+    if (omitted.has(original)) return undefined;
+    const delivered = assets?.targetByOriginal.get(original) ?? original;
+    return /^https:\/\//u.test(delivered) ? delivered : resources.has(delivered) ? `/resources/${encodeSitePath(delivered)}` : undefined;
+  };
+  // An asset the package did not deliver (optimizer or explicit omission, or
+  // one a stale translation still names after the original dropped it)
+  // becomes the notice the primary-language page shows.
+  body = replaceUndeliveredLinks(body, target => {
+    const resolved = resolve(target);
+    return resolved !== undefined && !pages.has(resolved.path) && resolved.path.startsWith("assets/") && deliveredAsset(resolved.path) === undefined;
+  });
   // Rewrite only destinations, so an image nested in a link keeps both.
   return replaceMarkdownInlineLinkTargets(body, link => {
     const resolved = resolve(link.target);
     if (!resolved) return undefined;
     const page = pages.get(resolved.path);
-    let target: string | undefined = page ? `/${page.site_path}` : undefined;
-    if (!page && resolved.path.startsWith("assets/")) {
-      const original = `others/${resolved.path}`;
-      const delivered = assets?.targetByOriginal.get(original) ?? original;
-      target = /^https:\/\//u.test(delivered) ? delivered : resources.has(delivered) ? `/resources/${encodeSitePath(delivered)}` : undefined;
-    }
+    const target = page ? `/${page.site_path}` : resolved.path.startsWith("assets/") ? deliveredAsset(resolved.path) : undefined;
     return target === undefined ? undefined : `${target}${resolved.fragment === undefined ? "" : `#${resolved.fragment}`}`;
   });
 }

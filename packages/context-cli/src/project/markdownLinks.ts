@@ -1,3 +1,4 @@
+import { toString } from "mdast-util-to-string";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import { reuseCommandValue } from "./commandReadCache.js";
@@ -53,6 +54,22 @@ export function markdownReaderLinks(content: string): Array<Pick<MarkdownInlineL
       label: labelStart === undefined || labelEnd === undefined ? node.alt ?? "" : content.slice(labelStart, labelEnd) });
   });
   return links.sort((left, right) => left.start - right.start);
+}
+
+/** Plain reader text of each link or image, keyed by its start offset: nested
+ * images contribute their alt text and Markdown syntax is dropped. */
+export function markdownLinkTexts(content: string): Map<number, string> {
+  const texts = new Map<number, string>();
+  if (!content.includes("[")) return texts;
+  const visit = (node: MdastNode): void => {
+    const start = node.position?.start?.offset;
+    if (start !== undefined && ["link", "image", "linkReference", "imageReference"].includes(node.type ?? "") && !texts.has(start)) {
+      texts.set(start, toString(node as Parameters<typeof toString>[0]));
+    }
+    for (const child of node.children ?? []) visit(child);
+  };
+  visit(markdownTree(content));
+  return texts;
 }
 
 export interface MarkdownInlineLink {
